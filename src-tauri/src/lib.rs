@@ -213,8 +213,11 @@ fn start_ticker(app: AppHandle, core: Shared, tx: broadcast::Sender<Arc<str>>) {
                 if let Some(p) = c.take_pending() {
                     let core2 = core.clone();
                     std::thread::spawn(move || {
-                        let pcm = media::decode(&p.path);
-                        core2.lock().unwrap().finish_load(p.qid, pcm);
+                        // Stops early if the song is skipped while it decodes.
+                        let pcm = media::decode(&p.path, &|| p.is_stale());
+                        if !p.is_stale() {
+                            core2.lock().unwrap().finish_load(p.qid, pcm);
+                        }
                     });
                 }
                 let s = c.tick();

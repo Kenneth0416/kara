@@ -22,7 +22,8 @@ pub const LIST_EXT: &[&str] = &["wav", "mp3", "m4a", "flac", "ogg"];
 pub const VIDEO_EXT: &[&str] = &["mp4", "m4v", "mov", "webm"];
 pub const IMAGE_EXT: &[&str] = &["jpg", "jpeg", "png", "webp"];
 
-pub fn decode(path: &Path) -> Result<Pcm, String> {
+/// `cancelled` is polled between packets so a skipped song stops decoding right away.
+pub fn decode(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Pcm, String> {
     let name = path.display().to_string();
     let file = File::open(path).map_err(|e| format!("打不開 {name}：{e}"))?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
@@ -48,6 +49,9 @@ pub fn decode(path: &Path) -> Result<Pcm, String> {
     let mut data = Vec::new();
     let mut buf: Option<SampleBuffer<f32>> = None;
     loop {
+        if cancelled() {
+            return Err(String::new());
+        }
         let packet = match format.next_packet() {
             Ok(p) => p,
             Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,

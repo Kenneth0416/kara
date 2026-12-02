@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -65,6 +66,14 @@ struct UserData {
 pub struct PendingLoad {
     pub qid: u64,
     pub path: PathBuf,
+    /// Shared load counter; when it no longer equals `qid` the decode is stale.
+    pub current: Arc<AtomicU64>,
+}
+
+impl PendingLoad {
+    pub fn is_stale(&self) -> bool {
+        self.current.load(Ordering::Relaxed) != self.qid
+    }
 }
 
 pub struct Core {
@@ -84,6 +93,8 @@ pub struct Core {
     recent: Vec<String>,
     data_file: Option<PathBuf>,
     pending: Option<PendingLoad>,
+    /// qid of the song whose audio is wanted right now (0 = none); decoders poll it.
+    loading_qid: Arc<AtomicU64>,
     // Software clock, used when no audio device is open so the TV and phones still work.
     vbase: f64,
     vstart: Option<Instant>,
@@ -119,6 +130,7 @@ impl Core {
             recent: user.recent,
             data_file,
             pending: None,
+            loading_qid: Arc::new(AtomicU64::new(0)),
             vbase: 0.0,
             vstart: None,
         };
@@ -298,6 +310,7 @@ impl Core {
     pub fn advance(&mut self) {
         self.set_playing(false);
         self.pending = None;
+        self.loading_qid.store(0, Ordering::Relaxed);
         self.loading = false;
         self.load_error.clear();
         self.vbase = 0.0;
@@ -322,7 +335,8 @@ impl Core {
             } else if let Some(p) = song.audio {
                 // Decoding can take a second: done on another thread, see `finish_load`.
                 self.loading = true;
-                self.pending = Some(PendingLoad { qid, path: p });
+                self.loading_qid.store(qid, Ordering::Relaxed);
+                self.pending = Some(PendingLoad { qid, path: p, current: self.loading_qid.clone() });
             }
         }
         self.touch();
@@ -337,6 +351,7 @@ impl Core {
             return; // skipped meanwhile
         }
         self.loading = false;
+        self.loading_qid.store(0, Ordering::Relaxed);
         match pcm {
             Ok(p) => {
                 let err = self.engine.pin_mut().load_pcm(&p.data, p.channels, p.rate);
@@ -349,9 +364,10 @@ impl Core {
             }
             Err(e) => {
                 eprintln!("[kara] {e}");
-                self.load_error = e;
-                // Do not get stuck on a broken file.
+                // Do not get stuck on a broken file; keep the message for the console.
                 self.advance();
+                self.load_error = e;
+                self.touch();
                 return;
             }
         }
@@ -485,6 +501,47 @@ mod tests {
         assert!((st.duration - 34.0).abs() < 0.01);
         c.apply(Cmd::Clear, "console").unwrap();
         assert!(c.queue.is_empty());
+    }
+
+    #[test]
+    fn decode_error_is_kept_and_skips_on() {
+        let mut c = core();
+        c.library.push(library::Song {
+            id: "bad".into(),
+            title: "壞檔".into(),
+            artist: String::new(),
+            audio: Some("/nonexistent/bad.mp3".into()),
+            demo: None,
+            lyrics: library::Lyrics::None,
+            cover: None,
+            video: None,
+            video_gap: 0.0,
+            instrumental: false,
+            pitch: false,
+            added: 0,
+        });
+        c.apply(Cmd::Add { song_id: "bad".into(), singer: "".into(), front: false }, "c").unwrap();
+        c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "".into(), front: false }, "c").unwrap();
+        let p = c.take_pending().unwrap();
+        assert!(!p.is_stale());
+        let qid = p.qid;
+        let r = crate::media::decode(&p.path, &|| p.is_stale());
+        c.finish_load(qid, r);
+        assert!(!c.load_error.is_empty());
+        assert_eq!(c.now.as_ref().unwrap().song_id, "demo-0");
+    }
+
+    #[test]
+    fn skipping_marks_pending_decode_stale() {
+        let mut c = core();
+        c.library.push(library::Song {
+            id: "f".into(), title: "f".into(), artist: String::new(), audio: Some("/x.mp3".into()), demo: None,
+            lyrics: library::Lyrics::None, cover: None, video: None, video_gap: 0.0, instrumental: false, pitch: false, added: 0,
+        });
+        c.apply(Cmd::Add { song_id: "f".into(), singer: "".into(), front: false }, "c").unwrap();
+        let p = c.take_pending().unwrap();
+        c.apply(Cmd::Skip, "c").unwrap();
+        assert!(p.is_stale());
     }
 
     #[test]

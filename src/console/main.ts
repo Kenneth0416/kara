@@ -344,7 +344,7 @@ function renderState(s: State) {
   if (document.activeElement !== md && s.music_dir) md.value = s.music_dir;
   if (s.load_error && s.load_error !== prev?.load_error) toast(s.load_error);
   // Re-render pages whose content depends on the queue / library.
-  const changed = !prev || prev.library_size !== s.library_size || prev.favorites !== s.favorites ||
+  const changed = !prev || prev.library_size !== s.library_size || prev.music_dir !== s.music_dir || prev.favorites !== s.favorites ||
     prev.now?.qid !== s.now?.qid || prev.queue.length !== s.queue.length;
   if (changed) render();
 }
@@ -451,6 +451,8 @@ $("btn-scan").onclick = async () => {
   try {
     const n = await invoke<number>("set_music_dir", { path: $<HTMLInputElement>("music-dir").value });
     toast(`歌庫找到 ${n} 首歌`);
+    pageIndex = 0;
+    render();
   } catch (e) {
     toast(String(e));
   }
