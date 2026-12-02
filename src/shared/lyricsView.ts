@@ -1,24 +1,28 @@
-// Two-line KTV lyric display. Line i lives in slot i % 2 (top left / bottom right);
-// each slot shows the first line of its parity that has not finished yet.
+// KTV lyrics on the TV: the line being sung, large and centred, filling word by word,
+// with the next line underneath. Font size shrinks so a long line still fits one row.
 
 import { Lrc, LrcLine, wordProgress } from "./lrc";
 
 export class LyricsView {
-  private slots: HTMLElement[];
-  private shown: (LrcLine | null)[] = [null, null];
-  private spans: HTMLElement[][] = [[], []];
+  private cur: HTMLElement;
+  private next: HTMLElement;
+  private shownCur: LrcLine | null = null;
+  private shownNext: LrcLine | null = null;
+  private spans: HTMLElement[] = [];
   private lrc: Lrc | null = null;
 
   constructor(root: HTMLElement) {
     root.classList.add("lyrics");
-    root.innerHTML = '<div class="lyr-line top"></div><div class="lyr-line bottom"></div>';
-    this.slots = [...root.querySelectorAll<HTMLElement>(".lyr-line")];
+    root.innerHTML = '<div class="lyr-cur"></div><div class="lyr-next"></div>';
+    this.cur = root.querySelector(".lyr-cur")!;
+    this.next = root.querySelector(".lyr-next")!;
   }
 
   setLyrics(lrc: Lrc | null) {
     this.lrc = lrc;
-    this.shown = [null, null];
-    this.slots.forEach((s) => (s.innerHTML = ""));
+    this.shownCur = this.shownNext = null;
+    this.cur.innerHTML = this.next.innerHTML = "";
+    this.spans = [];
   }
 
   get firstLineAt(): number | null {
@@ -27,48 +31,59 @@ export class LyricsView {
 
   update(t: number) {
     const lines = this.lrc?.lines ?? [];
-    // Show lyrics from 3 s before the first line.
-    const first = lines[0];
-    const active = first && t > first.t - 3;
-    for (let s = 0; s < 2; s++) {
-      let line: LrcLine | null = null;
-      if (active) {
-        for (let i = s; i < lines.length; i += 2) {
-          // keep a finished line up a little while the other slot is singing
-          if (lines[i].end + 0.25 > t) {
-            line = lines[i];
-            break;
-          }
+    let cur: LrcLine | null = null;
+    let nxt: LrcLine | null = null;
+    if (lines.length && t >= lines[0].t - 6) {
+      let i = 0;
+      for (let k = 0; k < lines.length; k++) if (lines[k].t <= t + 0.15) i = k;
+      cur = lines[i];
+      nxt = lines[i + 1] ?? null;
+      // Long pause after a finished line: show the coming line already.
+      if (cur.end + 0.6 < t && nxt && nxt.t - t < 4) {
+        cur = nxt;
+        nxt = lines[i + 2] ?? null;
+      }
+      if (cur.end + 3 < t && !(nxt && nxt.t - t < 4)) cur = nxt = null;
+    }
+    if (cur !== this.shownCur) this.renderCur(cur);
+    if (nxt !== this.shownNext) {
+      this.shownNext = nxt;
+      this.next.textContent = nxt?.text ?? "";
+      this.shrink(this.next);
+    }
+    if (cur) {
+      cur.words.forEach((w, j) => {
+        const p = Math.round(wordProgress(w, t) * 1000) / 10;
+        const el = this.spans[j];
+        if (el && el.dataset.p !== String(p)) {
+          el.dataset.p = String(p);
+          el.style.setProperty("--p", p + "%");
         }
-      }
-      if (line !== this.shown[s]) this.render(s, line);
-      const spans = this.spans[s];
-      if (line) {
-        line.words.forEach((w, j) => {
-          const p = Math.round(wordProgress(w, t) * 1000) / 10;
-          const el = spans[j];
-          if (el && el.dataset.p !== String(p)) {
-            el.dataset.p = String(p);
-            el.style.setProperty("--p", p + "%");
-          }
-        });
-      }
+      });
     }
   }
 
-  private render(s: number, line: LrcLine | null) {
-    this.shown[s] = line;
-    const slot = this.slots[s];
-    slot.innerHTML = "";
-    this.spans[s] = [];
+  private renderCur(line: LrcLine | null) {
+    this.shownCur = line;
+    this.cur.innerHTML = "";
+    this.spans = [];
     if (!line) return;
     for (const w of line.words) {
       const span = document.createElement("span");
       span.className = "w";
+      span.dataset.text = w.text;
       span.textContent = w.text;
       span.style.setProperty("--p", "0%");
-      slot.appendChild(span);
-      this.spans[s].push(span);
+      this.cur.appendChild(span);
+      this.spans.push(span);
     }
+    this.shrink(this.cur);
+  }
+
+  private shrink(el: HTMLElement) {
+    el.style.fontSize = "";
+    const max = el.parentElement!.clientWidth;
+    const w = el.scrollWidth;
+    if (w > max && w > 0) el.style.fontSize = `${(parseFloat(getComputedStyle(el).fontSize) * max * 0.98) / w}px`;
   }
 }

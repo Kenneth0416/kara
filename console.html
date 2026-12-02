@@ -3,105 +3,110 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Kara 控制台</title>
+<title>Kara 點歌台</title>
 <link rel="stylesheet" href="/src/console/console.css" />
 </head>
 <body>
 <header class="top">
-  <div class="logo">Kara<span>KTV</span></div>
-  <div class="chips">
-    <span class="chip" id="chip-audio">音訊：未連接</span>
-    <span class="chip" id="chip-tv">電視：未偵測</span>
-    <span class="chip" id="chip-phone">手機：0 支</span>
+  <div class="brand">
+    <svg class="brand-icon" viewBox="0 0 24 24"><path d="M3 10v4M7 6v12M11 3v18M15 7v10M19 10v4" /></svg>
+    <span class="brand-name">Kara</span><span class="brand-sub">KTV 點歌台</span>
+  </div>
+  <label class="search">
+    <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></svg>
+    <input id="search" placeholder="搜歌名或歌手" autocomplete="off" />
+    <button id="search-clear" class="icon-btn" hidden aria-label="清除">✕</button>
+  </label>
+  <div class="top-actions">
+    <button class="pill" id="btn-phone"><svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.5" /><path d="M11 17.5h2" /></svg><span id="phone-label">手機點歌</span></button>
+    <button class="pill" id="btn-settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg><span id="audio-label">聲音設定</span><i class="dot" id="audio-dot"></i></button>
+    <span class="pill ghost" id="tv-label">電視：未偵測</span>
   </div>
 </header>
 
-<main class="grid">
-  <section class="panel" id="p-songs">
-    <div class="panel-h"><h2>點歌</h2><span class="muted" id="lib-count"></span></div>
-    <div class="row">
-      <input id="search" placeholder="搜尋歌名或歌手" autocomplete="off" />
-      <input id="singer" class="singer" placeholder="演唱者" maxlength="16" />
-    </div>
-    <ul class="list" id="songs"></ul>
-  </section>
+<nav class="nav" id="nav">
+  <button data-page="home" class="on">推薦點歌</button>
+  <button data-page="artists">歌手選歌</button>
+  <button data-page="all">全部歌曲</button>
+  <button data-page="recent">最近唱過</button>
+  <button data-page="fav">我的收藏</button>
+  <button data-page="new">新加入</button>
+</nav>
 
-  <section class="panel" id="p-queue">
-    <div class="panel-h"><h2>已點歌曲</h2><span class="muted" id="queue-count"></span></div>
-    <ul class="list" id="queue"></ul>
-  </section>
-
-  <section class="side">
-    <div class="card" id="c-phone">
-      <div class="panel-h"><h2>手機點歌</h2><span class="muted" id="phone-count"></span></div>
-      <div class="phone-body">
-        <div id="qr"></div>
-        <div>
-          <p class="hint">手機連同一個 Wi-Fi，掃描 QR Code 就能點歌、切歌、調音量。</p>
-          <code id="phone-url"></code>
-        </div>
-      </div>
+<main class="main">
+  <section class="content" id="content"></section>
+  <aside class="queue">
+    <div class="queue-h">
+      <h2>已點歌曲</h2><span class="badge" id="queue-count">0</span>
+      <span class="spacer"></span><button class="link" id="btn-clear" hidden>清空</button>
     </div>
-
-    <div class="card">
-      <div class="panel-h"><h2>音訊裝置</h2><span class="muted" id="audio-info"></span></div>
-      <div class="row">
-        <select id="device"></select>
-        <select id="buffer" title="緩衝">
-          <option value="64">64</option><option value="128" selected>128</option><option value="256">256</option>
-        </select>
-      </div>
-      <div class="row">
-        <button id="btn-open" class="primary">開啟</button>
-        <button id="btn-close">關閉</button>
-        <button id="btn-refresh">重新整理</button>
-      </div>
-      <div class="meters">
-        <label>MIC 1</label><div class="meter"><i id="m1"></i></div>
-        <label>MIC 2</label><div class="meter"><i id="m2"></i></div>
-      </div>
-      <div class="row">
-        <button id="btn-latency">量測延遲</button>
-        <span class="muted small" id="latency">需要把麥克風靠近喇叭</span>
-      </div>
-      <p class="error" id="audio-error" hidden></p>
-    </div>
-
-    <div class="card">
-      <div class="panel-h"><h2>電視</h2><span class="muted" id="tv-info"></span></div>
-      <div class="row">
-        <label class="toggle"><input type="checkbox" id="tv-preview" /> 沒接電視時用視窗預覽</label>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="panel-h"><h2>歌曲資料夾</h2></div>
-      <div class="row">
-        <input id="music-dir" placeholder="例如 /Users/你/Music/Kara" />
-        <button id="btn-scan">掃描</button>
-      </div>
-      <p class="muted small">WAV 檔，旁邊放同名 .lrc 歌詞。檔名可用「歌手 - 歌名」。</p>
-    </div>
-  </section>
+    <label class="singer">演唱者 <input id="singer" placeholder="輸入名字" maxlength="16" /></label>
+    <ul class="queue-list" id="queue"></ul>
+    <button class="big-btn" id="btn-next">開始歡唱</button>
+  </aside>
 </main>
 
-<footer class="bar">
-  <div class="now">
-    <div class="now-title" id="now-title">尚未點歌</div>
-    <div class="now-sub" id="now-sub">從左邊點一首，或用手機掃碼點歌</div>
+<footer class="player">
+  <div class="np">
+    <div class="art np-art" id="np-art"></div>
+    <div class="np-text">
+      <div class="np-title" id="np-title">點一首，開始今天的演唱</div>
+      <div class="np-sub" id="np-sub">你的私人 KTV</div>
+    </div>
   </div>
   <div class="transport">
-    <button id="btn-restart" title="重唱">⟲ 重唱</button>
-    <button id="btn-toggle" class="big" title="播放／暫停">▶</button>
-    <button id="btn-skip" title="切歌">⏭ 切歌</button>
+    <div class="tbtns">
+      <button class="icon-btn" id="btn-restart" title="重唱"><svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 1 0 2-5" /><path d="M5 3v4h4" /></svg></button>
+      <button class="play" id="btn-toggle" title="播放／暫停"></button>
+      <button class="icon-btn" id="btn-skip" title="切歌"><svg viewBox="0 0 24 24"><path d="M6 5l9 7-9 7z" class="fill" /><path d="M18 5v14" /></svg></button>
+    </div>
+    <div class="seek"><span id="t-pos">0:00</span><div class="bar" id="seek"><i id="seek-fill"></i></div><span id="t-dur">0:00</span></div>
   </div>
-  <div class="progress-wrap">
-    <span id="t-pos">0:00</span>
-    <div class="progress" id="progress"><i id="progress-fill"></i></div>
-    <span id="t-dur">0:00</span>
+  <div class="side">
+    <div class="mics"><span>MIC</span><div class="vu"><i id="m1"></i></div><div class="vu"><i id="m2"></i></div></div>
+    <label class="vol"><svg viewBox="0 0 24 24"><path d="M4 10h4l5-4v12l-5-4H4z" class="fill" /><path d="M17 9a4 4 0 0 1 0 6" /></svg><input type="range" id="gain" min="0" max="100" value="80" /></label>
   </div>
-  <label class="vol">伴奏 <input type="range" id="gain" min="0" max="100" value="80" /></label>
 </footer>
+
+<div class="toast" id="toast" hidden></div>
+
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer-settings" hidden>
+  <div class="drawer-h"><h2>聲音設定</h2><button class="icon-btn" data-close>✕</button></div>
+  <div class="field"><label>音訊介面</label>
+    <div class="row"><select id="device"></select><button class="icon-btn" id="btn-refresh" title="重新整理">↻</button></div>
+  </div>
+  <div class="field"><label>緩衝</label>
+    <div class="seg" id="buffer">
+      <button data-v="64">64 · 最低延遲</button><button data-v="128" class="on">128 · 建議</button><button data-v="256">256 · 穩定</button>
+    </div>
+  </div>
+  <div class="row"><button class="primary" id="btn-open">開啟裝置</button><button id="btn-close">關閉</button><span class="muted small" id="audio-info"></span></div>
+  <p class="error" id="audio-error" hidden></p>
+  <div class="field"><label>麥克風電平</label>
+    <div class="meters"><span>MIC 1</span><div class="vu big"><i id="dm1"></i></div><span>MIC 2</span><div class="vu big"><i id="dm2"></i></div></div>
+  </div>
+  <div class="row"><button id="btn-latency">量測延遲</button><span class="muted small" id="latency">把麥克風靠近喇叭再按</span></div>
+  <hr />
+  <h3>電視</h3>
+  <p class="muted small" id="tv-info">接上 HDMI（延伸桌面）會自動全螢幕。</p>
+  <label class="check"><input type="checkbox" id="tv-preview" /> 沒接電視時用視窗預覽</label>
+  <hr />
+  <h3>歌庫</h3>
+  <div class="row"><input id="music-dir" placeholder="歌庫資料夾路徑" /><button id="btn-scan">掃描</button></div>
+  <p class="muted small">支援 UltraStar 歌包（txt 歌譜 + 音訊，可含伴奏、MV、封面）和一般音訊檔（WAV、MP3、M4A、FLAC）搭配同名 .lrc。</p>
+  <hr />
+  <p class="muted small">實測回報用的狀態檔：<code id="snapshot-path"></code></p>
+</aside>
+
+<aside class="drawer" id="drawer-phone" hidden>
+  <div class="drawer-h"><h2>手機點歌</h2><button class="icon-btn" data-close>✕</button></div>
+  <div class="qr-big" id="qr-big"></div>
+  <p class="center">手機連上同一個 Wi-Fi，用相機掃描就能點歌、切歌、調音量。</p>
+  <code class="center" id="phone-url"></code>
+  <p class="center muted small" id="phone-count"></p>
+</aside>
+
 <script type="module" src="/src/console/main.ts"></script>
 </body>
 </html>

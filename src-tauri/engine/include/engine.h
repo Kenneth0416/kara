@@ -35,6 +35,8 @@ class Engine {
   void close();
 
   rust::String load_wav(rust::Str path);
+  // Decoded audio from the Rust side (any format), interleaved, any channel count / rate.
+  rust::String load_pcm(rust::Slice<const float> data, uint32_t channels, uint32_t rate);
   void load_demo(uint32_t variant);
 
   void play();

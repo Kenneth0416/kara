@@ -1,5 +1,7 @@
 mod core;
 mod engine;
+mod library;
+mod media;
 mod server;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,12 +12,15 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::broadcast;
 
-use crate::core::{Cmd, Core, Shared, SongPub};
+use crate::core::{Browse, Cmd, Core, Shared};
+use crate::library::SongPub;
 use crate::engine::ffi::DeviceInfo;
 use crate::server::PhoneInfo;
 
 struct AppState {
     core: Shared,
+    data_dir: Option<std::path::PathBuf>,
+    device: Mutex<Value>,
     phone: Mutex<PhoneInfo>,
     tv_preview: AtomicBool,
     tv_status: Mutex<Value>,
@@ -37,6 +42,7 @@ fn open_device(st: tauri::State<AppState>, device_id: u32, buffer_frames: u32) -
     let err = c.engine.pin_mut().open(device_id, 48000, buffer_frames);
     c.resync_engine();
     c.touch();
+    *st.device.lock().unwrap() = json!({"id": device_id, "buffer": buffer_frames, "error": err.to_string()});
     if err.is_empty() { Ok(()) } else { Err(err) }
 }
 
@@ -59,8 +65,14 @@ fn get_state(st: tauri::State<AppState>) -> Value {
 }
 
 #[tauri::command]
-fn library(st: tauri::State<AppState>, q: String) -> Vec<SongPub> {
-    st.core.lock().unwrap().search(&q)
+fn library(st: tauri::State<AppState>, q: String, view: Option<String>, artist: Option<String>) -> Vec<SongPub> {
+    let b = Browse { q, view: view.unwrap_or_default(), artist: artist.unwrap_or_default() };
+    st.core.lock().unwrap().browse(&b)
+}
+
+#[tauri::command]
+fn artists(st: tauri::State<AppState>) -> Vec<Value> {
+    st.core.lock().unwrap().artists()
 }
 
 #[tauri::command]
@@ -75,6 +87,11 @@ fn set_music_dir(st: tauri::State<AppState>, path: String) -> Result<usize, Stri
         .lock()
         .unwrap()
         .set_music_dir(if p.is_empty() { None } else { Some(p.into()) })
+}
+
+#[tauri::command]
+fn data_dir(st: tauri::State<AppState>) -> String {
+    st.data_dir.as_ref().map(|d| d.display().to_string()).unwrap_or_default()
 }
 
 #[tauri::command]
@@ -193,6 +210,13 @@ fn start_ticker(app: AppHandle, core: Shared, tx: broadcast::Sender<Arc<str>>) {
             n += 1;
             let (status, now_qid, state) = {
                 let mut c = core.lock().unwrap();
+                if let Some(p) = c.take_pending() {
+                    let core2 = core.clone();
+                    std::thread::spawn(move || {
+                        let pcm = media::decode(&p.path);
+                        core2.lock().unwrap().finish_load(p.qid, pcm);
+                    });
+                }
                 let s = c.tick();
                 let qid = c.now.as_ref().map(|q| q.qid);
                 let state = (c.version != last_version).then(|| {
@@ -206,6 +230,9 @@ fn start_ticker(app: AppHandle, core: Shared, tx: broadcast::Sender<Arc<str>>) {
                 let _ = tx.send(state.to_string().into());
             }
             let _ = app.emit("playback", json!({"status": status, "qid": now_qid}));
+            if n % 30 == 0 {
+                write_snapshot(&app, &status);
+            }
             // Phones get a lighter 5 Hz clock.
             if n % 6 == 0 {
                 let t = json!({"type": "tick", "position": status.position, "duration": status.duration,
@@ -214,6 +241,28 @@ fn start_ticker(app: AppHandle, core: Shared, tx: broadcast::Sender<Arc<str>>) {
             }
         }
     });
+}
+
+/// Writes session.json once a second so a Mac test run can be debugged from a pasted file.
+fn write_snapshot(app: &AppHandle, status: &crate::engine::ffi::EngineStatus) {
+    let st = app.state::<AppState>();
+    let Some(dir) = &st.data_dir else { return };
+    let (state, music_dir) = {
+        let c = st.core.lock().unwrap();
+        (c.state_json(), c.music_dir.clone())
+    };
+    let snap = json!({
+        "time": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "engine": status,
+        "device": *st.device.lock().unwrap(),
+        "tv": *st.tv_status.lock().unwrap(),
+        "phone_url": st.phone.lock().unwrap().url,
+        "music_dir": music_dir,
+        "state": state,
+    });
+    let _ = std::fs::write(dir.join("session.json"), serde_json::to_vec_pretty(&snap).unwrap_or_default());
 }
 
 fn start_monitor_watch(app: AppHandle) {
@@ -227,17 +276,7 @@ fn start_monitor_watch(app: AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let core: Shared = Arc::new(Mutex::new(Core::new()));
-    let (tx, _) = broadcast::channel::<Arc<str>>(256);
-
     tauri::Builder::default()
-        .manage(AppState {
-            core: core.clone(),
-            phone: Mutex::new(PhoneInfo::default()),
-            tv_preview: AtomicBool::new(std::env::var("KARA_TV_PREVIEW").map(|v| v == "1").unwrap_or(false)),
-            tv_status: Mutex::new(json!({"mode": "none", "monitors": 0})),
-            tv_placed: Mutex::new(None),
-        })
         .invoke_handler(tauri::generate_handler![
             list_devices,
             open_device,
@@ -245,14 +284,19 @@ pub fn run() {
             command,
             get_state,
             library,
+            artists,
             lyrics,
             set_music_dir,
             latency_test,
             phone_info,
             tv_status,
-            set_tv_preview
+            set_tv_preview,
+            data_dir
         ])
         .setup(move |app| {
+            let data_dir = app.path().app_data_dir().ok();
+            let core: Shared = Arc::new(Mutex::new(Core::new(data_dir.clone())));
+            let (tx, _) = broadcast::channel::<Arc<str>>(256);
             let key = std::env::var("KARA_ROOM_KEY").unwrap_or_else(|_| server::random_key());
             let info = tauri::async_runtime::block_on(server::start(core.clone(), tx.clone(), key));
             if info.ok {
@@ -260,8 +304,16 @@ pub fn run() {
             } else {
                 eprintln!("[kara] {}", info.error);
             }
-            *app.state::<AppState>().phone.lock().unwrap() = info;
-            start_ticker(app.handle().clone(), core.clone(), tx.clone());
+            app.manage(AppState {
+                core: core.clone(),
+                data_dir,
+                device: Mutex::new(json!(null)),
+                phone: Mutex::new(info),
+                tv_preview: AtomicBool::new(std::env::var("KARA_TV_PREVIEW").map(|v| v == "1").unwrap_or(false)),
+                tv_status: Mutex::new(json!({"mode": "none", "monitors": 0})),
+                tv_placed: Mutex::new(None),
+            });
+            start_ticker(app.handle().clone(), core, tx);
             start_monitor_watch(app.handle().clone());
             Ok(())
         })

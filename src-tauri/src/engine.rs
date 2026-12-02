@@ -37,7 +37,7 @@ pub mod ffi {
         fn list_devices(self: Pin<&mut Engine>) -> Vec<DeviceInfo>;
         fn open(self: Pin<&mut Engine>, device_id: u32, sample_rate: u32, buffer_frames: u32) -> String;
         fn close(self: Pin<&mut Engine>);
-        fn load_wav(self: Pin<&mut Engine>, path: &str) -> String;
+        fn load_pcm(self: Pin<&mut Engine>, data: &[f32], channels: u32, rate: u32) -> String;
         fn load_demo(self: Pin<&mut Engine>, variant: u32);
         fn play(self: Pin<&mut Engine>);
         fn pause(self: Pin<&mut Engine>);

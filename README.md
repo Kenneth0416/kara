@@ -2,8 +2,8 @@
 
 一台 Mac（之後也支援 Windows）同時做三件事：
 
-- **控制台**（Mac 螢幕）：點歌、已點歌曲排序、播放控制、音訊裝置、手機點歌 QR Code。
-- **電視**（HDMI 外接螢幕）：自動全螢幕，只顯示背景畫面和兩行逐字歌詞，沒有任何按鈕。
+- **點歌台**（Mac 螢幕）：首頁大卡片（推薦、歌手、全部歌曲、最近唱過、收藏、掃碼點歌）進到二級頁面，右邊是已點歌曲，底部固定播放列。整個畫面一頁放得下，歌多時用翻頁，不會捲動。
+- **電視**（HDMI 外接螢幕）：自動全螢幕。有 MV 就靜音播 MV 並跟著伴奏對時，沒有就放動態背景；下方是大字逐字歌詞和下一句，前奏有倒數，開頭顯示歌名，最後 10 秒預告下一首。沒有任何按鈕。
 - **手機點歌**：手機和 Mac 連同一個 Wi-Fi，掃控制台上的 QR Code 就能點歌、插播、排序、切歌、暫停、調伴奏音量。控制台和所有手機同時可用、即時同步。
 
 技術：Tauri 2（網頁 UI）+ C++17 音訊引擎（RtAudio，Mac 用 Core Audio，48 kHz / 128 frames）+ Rust 內建區網伺服器（axum + WebSocket）。
@@ -41,9 +41,9 @@ npm run tauri dev
 4. **延遲**：把一支麥克風靠近 MR5BT，按「量測延遲」，記下「來回延遲 xx ms」。
 5. **電視**：接上 HDMI（延伸桌面，不要鏡像）。2 秒內電視自動全螢幕，看到背景和逐字歌詞。拔掉再插回也應自動回來。沒接電視時勾「沒接電視時用視窗預覽」可在 Mac 上看電視畫面。
 6. **手機點歌**：手機連同一個 Wi-Fi，掃控制台的 QR Code。用兩支手機和控制台同時點歌、插播、調順序、切歌，三邊應該一兩百毫秒內同步。
-7. **自己的歌**：在「歌曲資料夾」填資料夾路徑（預設 `~/Music/Kara`），按「掃描」。目前支援 WAV，旁邊放同名 `.lrc` 就有歌詞（支援逐字 `<mm:ss.xx>` 標記）。檔名可以用「歌手 - 歌名.wav」。
+7. **自己的歌**：按「聲音設定」，在「歌庫」填資料夾路徑（預設 `~/Music/Kara`），按「掃描」。格式見下面「歌庫格式」。
 
-請把結果回報給我：
+請把結果回報給我，並附上狀態檔 `session.json`（路徑寫在「聲音設定」最下面；Mac 上通常是 `~/Library/Application Support/app.kara.ktv/session.json`）：
 
 ```
 裝置名稱顯示：
@@ -53,6 +53,15 @@ npm run tauri dev
 電視自動全螢幕：可以 / 不行（說明）
 手機連線：可以 / 不行（手機型號）
 ```
+
+## 歌庫格式
+
+兩種都可以放在同一個資料夾，子資料夾也會掃到（最多四層）：
+
+1. **UltraStar 歌包**（優先）：每首一個資料夾，裡面一個 `.txt` 歌譜。會讀 `#TITLE`、`#ARTIST`、`#MP3` 或 `#AUDIO`、`#INSTRUMENTAL`（伴奏，有的話優先播它）、`#VIDEO`、`#VIDEOGAP`、`#COVER`、`#BPM`、`#GAP`，以及音符行（含音高，之後做評分用）。現成的 UltraStar 歌庫可以直接用。
+2. **一般音訊檔**：WAV、MP3、M4A、FLAC、OGG。旁邊放同名 `.lrc` 就有歌詞（支援逐字 `<mm:ss.xx>`）、同名 `.jpg/.png` 當封面、同名 `.mp4` 當 MV。檔名可用「歌手 - 歌名」。檔名有「伴奏」「Instrumental」會標成伴奏。
+
+MV 建議用 H.264 的 MP4。電視放不了的影片會自動改用動態背景。
 
 ## 手機連不上時
 
@@ -67,7 +76,9 @@ npm run tauri dev
 src-tauri/
   engine/            C++ 音訊引擎（engine.cpp、dsp_slot.h 是之後音效演算法的插槽介面）
   src/engine.rs      Rust ↔ C++ 橋接（cxx）
-  src/core.rs        曲庫、點歌佇列、播放時鐘（控制台和手機共用）
+  src/core.rs        點歌佇列、播放時鐘、收藏、最近唱過（控制台和手機共用）
+  src/library.rs     歌庫掃描、UltraStar 歌譜解析
+  src/media.rs       音訊解碼（symphonia：MP3、M4A、FLAC、WAV、OGG）
   src/server.rs      手機點歌伺服器（HTTP + WebSocket + QR Code）
   src/phone.html     手機點歌頁（內嵌進 App）
   src/lib.rs         Tauri 指令、電視視窗自動偵測與全螢幕
@@ -83,11 +94,16 @@ src/
 
 ## 目前還沒做（之後的里程碑）
 
-- MP3 / FLAC / M4A 解碼、AI 去人聲（HTDemucs）、升降 Key（signalsmith-stretch）。
-- 電視播放歌曲 MV 或背景影片（目前是動態背景代替）。
+- AI 去人聲（HTDemucs，參數先用 `--two-stems vocals --shifts 0 --segment 7`）、升降 Key（signalsmith-stretch）。
+- 娛樂評分：引擎上做即時音高偵測，對照 UltraStar 音高（沒有歌譜時用去人聲後的人聲音軌抽旋律）。分數只在電視上短暫顯示。
+- 音訊介面熱插拔（拔掉 URX22C 後自動等它回來）。
 - Windows 版用 ASIO（目前 Windows 編譯走 WASAPI）。
 - 打包成 .app / .dmg。
 
+## 設計參考
+
+點歌台的介面風格參考了 [輕唱 QingChang](https://github.com/W52M/QingChang) 的設計（深色底、萊姆綠重點色、首頁大卡片）。輕唱沒有開源授權，所以這裡只參考外觀和做法，程式碼全部是 Kara 自己寫的。
+
 ## 第三方授權
 
-RtAudio（MIT 風格，`src-tauri/engine/third_party/rtaudio/LICENSE`）、dr_wav（public domain / MIT-0）。
+RtAudio（MIT 風格，`src-tauri/engine/third_party/rtaudio/LICENSE`）、dr_wav（public domain / MIT-0）、symphonia（MPL-2.0，未修改，以套件形式使用）。
