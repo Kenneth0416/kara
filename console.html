@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Kara 控制台</title>
+<link rel="stylesheet" href="/src/console/console.css" />
+</head>
+<body>
+<header class="top">
+  <div class="logo">Kara<span>KTV</span></div>
+  <div class="chips">
+    <span class="chip" id="chip-audio">音訊：未連接</span>
+    <span class="chip" id="chip-tv">電視：未偵測</span>
+    <span class="chip" id="chip-phone">手機：0 支</span>
+  </div>
+</header>
+
+<main class="grid">
+  <section class="panel" id="p-songs">
+    <div class="panel-h"><h2>點歌</h2><span class="muted" id="lib-count"></span></div>
+    <div class="row">
+      <input id="search" placeholder="搜尋歌名或歌手" autocomplete="off" />
+      <input id="singer" class="singer" placeholder="演唱者" maxlength="16" />
+    </div>
+    <ul class="list" id="songs"></ul>
+  </section>
+
+  <section class="panel" id="p-queue">
+    <div class="panel-h"><h2>已點歌曲</h2><span class="muted" id="queue-count"></span></div>
+    <ul class="list" id="queue"></ul>
+  </section>
+
+  <section class="side">
+    <div class="card" id="c-phone">
+      <div class="panel-h"><h2>手機點歌</h2><span class="muted" id="phone-count"></span></div>
+      <div class="phone-body">
+        <div id="qr"></div>
+        <div>
+          <p class="hint">手機連同一個 Wi-Fi，掃描 QR Code 就能點歌、切歌、調音量。</p>
+          <code id="phone-url"></code>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="panel-h"><h2>音訊裝置</h2><span class="muted" id="audio-info"></span></div>
+      <div class="row">
+        <select id="device"></select>
+        <select id="buffer" title="緩衝">
+          <option value="64">64</option><option value="128" selected>128</option><option value="256">256</option>
+        </select>
+      </div>
+      <div class="row">
+        <button id="btn-open" class="primary">開啟</button>
+        <button id="btn-close">關閉</button>
+        <button id="btn-refresh">重新整理</button>
+      </div>
+      <div class="meters">
+        <label>MIC 1</label><div class="meter"><i id="m1"></i></div>
+        <label>MIC 2</label><div class="meter"><i id="m2"></i></div>
+      </div>
+      <div class="row">
+        <button id="btn-latency">量測延遲</button>
+        <span class="muted small" id="latency">需要把麥克風靠近喇叭</span>
+      </div>
+      <p class="error" id="audio-error" hidden></p>
+    </div>
+
+    <div class="card">
+      <div class="panel-h"><h2>電視</h2><span class="muted" id="tv-info"></span></div>
+      <div class="row">
+        <label class="toggle"><input type="checkbox" id="tv-preview" /> 沒接電視時用視窗預覽</label>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="panel-h"><h2>歌曲資料夾</h2></div>
+      <div class="row">
+        <input id="music-dir" placeholder="例如 /Users/你/Music/Kara" />
+        <button id="btn-scan">掃描</button>
+      </div>
+      <p class="muted small">WAV 檔，旁邊放同名 .lrc 歌詞。檔名可用「歌手 - 歌名」。</p>
+    </div>
+  </section>
+</main>
+
+<footer class="bar">
+  <div class="now">
+    <div class="now-title" id="now-title">尚未點歌</div>
+    <div class="now-sub" id="now-sub">從左邊點一首，或用手機掃碼點歌</div>
+  </div>
+  <div class="transport">
+    <button id="btn-restart" title="重唱">⟲ 重唱</button>
+    <button id="btn-toggle" class="big" title="播放／暫停">▶</button>
+    <button id="btn-skip" title="切歌">⏭ 切歌</button>
+  </div>
+  <div class="progress-wrap">
+    <span id="t-pos">0:00</span>
+    <div class="progress" id="progress"><i id="progress-fill"></i></div>
+    <span id="t-dur">0:00</span>
+  </div>
+  <label class="vol">伴奏 <input type="range" id="gain" min="0" max="100" value="80" /></label>
+</footer>
+<script type="module" src="/src/console/main.ts"></script>
+</body>
+</html>

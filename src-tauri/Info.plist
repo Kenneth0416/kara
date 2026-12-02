@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Kara 需要讀取麥克風電平並量測系統延遲。</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Kara 在家中 Wi-Fi 上提供手機點歌頁面。</string>
+</dict>
+</plist>

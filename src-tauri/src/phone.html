@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#0d0b16" />
+<title>Kara 點歌</title>
+<style>
+:root { --bg:#0d0b16; --panel:#17142a; --panel2:#201c38; --line:#2e2950; --text:#f1eefc; --muted:#9a93bd; --accent:#ff4d8d; --accent2:#4fd6ff; --ok:#3ddc97; }
+* { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
+[hidden] { display:none !important; }
+html,body { height:100%; }
+body { background:var(--bg); color:var(--text); font:15px/1.4 -apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;
+  display:flex; flex-direction:column; padding-bottom:env(safe-area-inset-bottom); }
+button,input { font:inherit; color:inherit; }
+button { background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:8px 12px; }
+button:active { transform:scale(.97); }
+button:disabled { opacity:.35; }
+input { background:#0f0d1c; border:1px solid var(--line); border-radius:10px; padding:10px 12px; width:100%; }
+input:focus { outline:none; border-color:var(--accent2); }
+
+.now { position:sticky; top:0; z-index:2; background:linear-gradient(180deg,#1d1638,#141026); padding:14px 16px 12px; border-bottom:1px solid var(--line); }
+.status { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); margin-bottom:6px; }
+.dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:#666; margin-right:6px; vertical-align:middle; }
+.dot.on { background:var(--ok); }
+.now-title { font-size:19px; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.now-sub { font-size:13px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.progress { height:4px; background:var(--panel2); border-radius:2px; margin:10px 0; overflow:hidden; }
+.progress i { display:block; height:100%; width:0; background:var(--accent2); }
+.ctrls { display:flex; gap:8px; align-items:center; }
+.ctrls button { flex:1; }
+.ctrls .play { flex:none; width:52px; height:52px; border-radius:50%; background:var(--accent); border-color:var(--accent); font-size:18px; padding:0; }
+.vol { display:flex; gap:10px; align-items:center; margin-top:10px; font-size:12px; color:var(--muted); }
+.vol input { flex:1; padding:0; accent-color:var(--accent); }
+
+.tabs { display:flex; border-bottom:1px solid var(--line); background:var(--bg); position:sticky; top:0; }
+.tabs button { flex:1; border:none; border-radius:0; background:none; padding:12px; color:var(--muted); font-weight:700; border-bottom:2px solid transparent; }
+.tabs button.on { color:var(--text); border-bottom-color:var(--accent); }
+main { flex:1; overflow-y:auto; -webkit-overflow-scrolling:touch; }
+.pane { padding:12px 16px 24px; display:flex; flex-direction:column; gap:10px; }
+.row { display:flex; gap:8px; }
+.row .name { max-width:38%; }
+ul { list-style:none; display:flex; flex-direction:column; gap:8px; }
+li { display:flex; align-items:center; gap:10px; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:10px 12px; }
+.info { flex:1; min-width:0; }
+.t { font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.s { font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.acts { display:flex; gap:6px; }
+.acts button { padding:7px 10px; font-size:14px; }
+.acts .add { background:var(--accent); border-color:var(--accent); color:#fff; }
+.num { width:20px; text-align:center; color:var(--muted); font-weight:800; }
+.empty { justify-content:center; color:var(--muted); background:none; border:none; padding:28px 0; }
+.toast { position:fixed; left:50%; bottom:calc(24px + env(safe-area-inset-bottom)); transform:translateX(-50%); background:#fff; color:#111; padding:10px 16px; border-radius:99px; font-weight:700; font-size:14px; box-shadow:0 6px 20px rgba(0,0,0,.4); max-width:90vw; }
+.blocked { margin:40px 24px; text-align:center; color:var(--muted); }
+.blocked b { display:block; color:var(--text); font-size:20px; margin-bottom:8px; }
+</style>
+</head>
+<body>
+<div id="blocked" class="blocked" hidden><b>請重新掃描 QR Code</b>這個連結少了房間代碼，請用手機掃描 Mac 控制台上的 QR Code。</div>
+<div id="app" hidden style="display:contents">
+  <section class="now">
+    <div class="status"><span><span class="dot" id="dot"></span><span id="conn">連線中…</span></span><span id="clock">0:00 / 0:00</span></div>
+    <div class="now-title" id="now-title">尚未點歌</div>
+    <div class="now-sub" id="now-sub">在下面點一首開始唱</div>
+    <div class="progress"><i id="bar"></i></div>
+    <div class="ctrls">
+      <button id="restart">⟲ 重唱</button>
+      <button id="toggle" class="play">▶</button>
+      <button id="skip">⏭ 切歌</button>
+    </div>
+    <label class="vol">伴奏音量 <input type="range" id="gain" min="0" max="100" value="80" /></label>
+  </section>
+  <nav class="tabs">
+    <button id="tab-songs" class="on">點歌</button>
+    <button id="tab-queue">已點 <span id="qcount"></span></button>
+  </nav>
+  <main>
+    <div class="pane" id="pane-songs">
+      <div class="row">
+        <input id="q" placeholder="搜尋歌名或歌手" autocomplete="off" />
+        <input id="name" class="name" placeholder="你的名字" maxlength="16" />
+      </div>
+      <ul id="songs"></ul>
+    </div>
+    <div class="pane" id="pane-queue" hidden><ul id="queue"></ul></div>
+  </main>
+</div>
+<div class="toast" id="toast" hidden></div>
+<script>
+(function () {
+  var key = new URLSearchParams(location.search).get("k");
+  var $ = function (id) { return document.getElementById(id); };
+  if (!key) { $("blocked").hidden = false; return; }
+  $("app").hidden = false;
+
+  var store = {
+    get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  };
+  var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
+  var fmt = function (t) { t = Math.max(0, t || 0); return Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0"); };
+
+  var ws = null, retry = 500, state = null, tick = { position: 0, duration: 0, playing: false, at: 0 };
+  var toastTimer = 0;
+  function toast(msg) {
+    var t = $("toast"); t.textContent = msg; t.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.hidden = true; }, 1800);
+  }
+
+  function connect() {
+    var proto = location.protocol === "https:" ? "wss://" : "ws://";
+    ws = new WebSocket(proto + location.host + "/ws?k=" + encodeURIComponent(key));
+    ws.onopen = function () { retry = 500; $("dot").classList.add("on"); $("conn").textContent = "已連線"; };
+    ws.onclose = function () {
+      $("dot").classList.remove("on"); $("conn").textContent = "重新連線中…";
+      setTimeout(connect, retry); retry = Math.min(retry * 2, 5000);
+    };
+    ws.onmessage = function (e) {
+      var m = JSON.parse(e.data);
+      if (m.type === "state") renderState(m);
+      else if (m.type === "tick") { m.at = performance.now(); tick = m; }
+      else if (m.type === "error") toast(m.message);
+    };
+  }
+  function send(cmd) {
+    if (!ws || ws.readyState !== 1) { toast("還沒連上，請稍等"); return false; }
+    ws.send(JSON.stringify(cmd)); return true;
+  }
+
+  // ---- songs ----
+  var searchTimer = 0;
+  function loadSongs() {
+    fetch("/api/library?k=" + encodeURIComponent(key) + "&q=" + encodeURIComponent($("q").value))
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (songs) {
+        $("songs").innerHTML = songs.length ? songs.map(function (s) {
+          return '<li><div class="info"><div class="t">' + esc(s.title) + '</div><div class="s">' + esc(s.artist || "未知歌手") + '</div></div>' +
+            '<div class="acts"><button data-front="' + s.id + '">插播</button><button class="add" data-add="' + s.id + '" data-title="' + esc(s.title) + '">點歌</button></div></li>';
+        }).join("") : '<li class="empty">找不到歌曲</li>';
+      })
+      .catch(function () { $("songs").innerHTML = '<li class="empty">讀不到歌單，請確認和 Mac 在同一個 Wi-Fi</li>'; });
+  }
+  $("q").addEventListener("input", function () { clearTimeout(searchTimer); searchTimer = setTimeout(loadSongs, 200); });
+  $("name").value = store.get("kara.name") || "";
+  $("name").addEventListener("change", function () { store.set("kara.name", $("name").value.trim()); });
+  $("songs").addEventListener("click", function (e) {
+    var b = e.target.closest("button"); if (!b) return;
+    var name = $("name").value.trim(); store.set("kara.name", name);
+    var id = b.dataset.add || b.dataset.front;
+    var title = b.closest("li").querySelector(".t").textContent;
+    if (send({ cmd: "add", song_id: id, singer: name, front: !!b.dataset.front }))
+      toast((b.dataset.front ? "已插播：" : "已點：") + title);
+  });
+
+  // ---- state ----
+  function renderState(s) {
+    state = s;
+    var now = s.now;
+    $("now-title").textContent = now && now.song ? now.song.title : "尚未點歌";
+    $("now-sub").textContent = now && now.song ? now.singer + " · " + now.song.artist : "在下面點一首開始唱";
+    $("toggle").textContent = s.playing ? "❚❚" : "▶";
+    var g = $("gain"); if (document.activeElement !== g) g.value = Math.round(s.gain * 100);
+    $("qcount").textContent = s.queue.length ? "(" + s.queue.length + ")" : "";
+    var mine = $("name").value.trim();
+    $("queue").innerHTML = s.queue.length ? s.queue.map(function (it, i) {
+      return '<li><span class="num">' + (i + 1) + '</span><div class="info"><div class="t">' + esc(it.song ? it.song.title : "?") +
+        '</div><div class="s">' + esc(it.singer) + (mine && it.singer === mine ? " · 我" : "") + '</div></div><div class="acts">' +
+        '<button data-up="' + it.qid + '"' + (i === 0 ? " disabled" : "") + '>↑</button>' +
+        '<button data-down="' + it.qid + '"' + (i === s.queue.length - 1 ? " disabled" : "") + '>↓</button>' +
+        '<button data-del="' + it.qid + '">✕</button></div></li>';
+    }).join("") : '<li class="empty">還沒有排隊的歌</li>';
+  }
+  $("queue").addEventListener("click", function (e) {
+    var b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.up) send({ cmd: "move", qid: +b.dataset.up, delta: -1 });
+    if (b.dataset.down) send({ cmd: "move", qid: +b.dataset.down, delta: 1 });
+    if (b.dataset.del) send({ cmd: "remove", qid: +b.dataset.del });
+  });
+
+  $("toggle").onclick = function () { send({ cmd: "toggle" }); };
+  $("skip").onclick = function () { send({ cmd: "skip" }); };
+  $("restart").onclick = function () { send({ cmd: "restart" }); };
+  $("gain").addEventListener("input", function () { send({ cmd: "gain", value: $("gain").value / 100 }); });
+
+  function tab(which) {
+    $("tab-songs").classList.toggle("on", which === "songs");
+    $("tab-queue").classList.toggle("on", which === "queue");
+    $("pane-songs").hidden = which !== "songs";
+    $("pane-queue").hidden = which !== "queue";
+  }
+  $("tab-songs").onclick = function () { tab("songs"); };
+  $("tab-queue").onclick = function () { tab("queue"); };
+
+  function frame() {
+    var t = tick.playing ? tick.position + (performance.now() - tick.at) / 1000 : tick.position;
+    t = Math.min(t, tick.duration || 0);
+    $("clock").textContent = fmt(t) + " / " + fmt(tick.duration);
+    $("bar").style.width = tick.duration ? (t / tick.duration * 100) + "%" : "0";
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  loadSongs();
+  connect();
+})();
+</script>
+</body>
+</html>

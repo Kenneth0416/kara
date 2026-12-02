@@ -1,0 +1,30 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #000; cursor: none; }
+body { font-family: "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; color: #fff; }
+
+/* Stand-in for the song's video / background video. */
+#bg { position: fixed; inset: 0; background: #07040f; overflow: hidden; }
+.blob { position: absolute; width: 70vmax; height: 70vmax; border-radius: 50%; filter: blur(90px); opacity: .55; }
+.blob.a { background: #6b2bd9; left: -20vmax; top: -25vmax; animation: drift 26s ease-in-out infinite alternate; }
+.blob.b { background: #d92b7a; right: -25vmax; bottom: -30vmax; animation: drift 31s ease-in-out infinite alternate-reverse; }
+.blob.c { background: #1f6fd9; left: 25vmax; top: 30vmax; width: 45vmax; height: 45vmax; animation: drift 22s ease-in-out infinite alternate; opacity: .35; }
+@keyframes drift { to { transform: translate(18vmax, 12vmax) scale(1.2); } }
+#video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+
+.lyrics { position: fixed; left: 6vw; right: 6vw; bottom: 9vh; display: flex; flex-direction: column; gap: 2.2vh; }
+.lyr-line { font-size: 5.6vh; font-weight: 800; line-height: 1.25; min-height: 1.25em; white-space: nowrap;
+  filter: drop-shadow(0 0 .08em #000) drop-shadow(0 .05em .12em rgba(0,0,0,.9)); }
+.lyr-line.top { text-align: left; }
+.lyr-line.bottom { text-align: right; }
+.w { background: linear-gradient(90deg, #4fd6ff var(--p), #ffffff var(--p));
+  -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+.osd { position: fixed; text-shadow: 0 2px 12px rgba(0,0,0,.8); }
+#osd-title { left: 6vw; top: 30vh; animation: fadein .6s ease; }
+#osd-title .t { font-size: 9vh; font-weight: 900; }
+#osd-title .a { font-size: 4vh; opacity: .85; margin-top: 1vh; }
+#osd-title .s { font-size: 3.2vh; opacity: .75; margin-top: 2vh; }
+#osd-count { left: 6vw; bottom: calc(9vh + 2 * 7vh + 3vh); font-size: 4vh; letter-spacing: .4em; color: #ffd257; }
+#osd-next { right: 4vw; top: 4vh; font-size: 3vh; padding: 1vh 2vw; border-radius: 1vh; background: rgba(0,0,0,.45); }
+@keyframes fadein { from { opacity: 0; transform: translateY(2vh); } }

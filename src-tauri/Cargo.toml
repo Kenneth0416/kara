@@ -1,0 +1,27 @@
+[package]
+name = "kara"
+version = "0.1.0"
+edition = "2021"
+description = "Home karaoke: console + TV + phone song requests"
+
+[lib]
+name = "kara_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+cxx-build = "1"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+cxx = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+axum = { version = "0.8", features = ["ws"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "macros"] }
+local-ip-address = "0.6"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+rand = "0.8"
+
+[profile.release]
+opt-level = 3
