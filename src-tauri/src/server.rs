@@ -6,7 +6,8 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Query, State};
+use axum::body::Body;
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
@@ -14,8 +15,10 @@ use axum::{Json, Router};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
+use tower::ServiceExt;
+use tower_http::services::ServeFile;
 
-use crate::core::{Cmd, Shared};
+use crate::core::{Browse, Cmd, Shared};
 
 const PHONE_HTML: &str = include_str!("phone.html");
 
@@ -35,12 +38,19 @@ pub struct PhoneInfo {
     pub key: String,
     pub qr_svg: String,
     pub error: String,
+    /// For the console / TV windows on this computer (covers, videos).
+    pub local_base: String,
 }
 
 #[derive(Deserialize)]
 struct KeyQ {
     k: Option<String>,
-    q: Option<String>,
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    view: String,
+    #[serde(default)]
+    artist: String,
 }
 
 pub fn lan_ip() -> IpAddr {
@@ -91,6 +101,8 @@ pub async fn start(core: Shared, tx: broadcast::Sender<Arc<str>>, key: String) -
         .route("/", get(index))
         .route("/api/library", get(library))
         .route("/api/state", get(state))
+        .route("/api/artists", get(artists))
+        .route("/media/{id}/{kind}", get(media))
         .route("/ws", get(ws))
         .with_state(ctx);
     tokio::spawn(async move {
@@ -104,6 +116,7 @@ pub async fn start(core: Shared, tx: broadcast::Sender<Arc<str>>, key: String) -
         url,
         ip: ip.to_string(),
         port,
+        local_base: format!("http://127.0.0.1:{port}"),
         key,
         error: String::new(),
     }
@@ -125,8 +138,47 @@ async fn library(State(ctx): State<Ctx>, Query(q): Query<KeyQ>) -> Response {
     if !authorized(&ctx, &q.k) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let songs = ctx.core.lock().unwrap().search(q.q.as_deref().unwrap_or(""));
+    let b = Browse { q: q.q, view: q.view, artist: q.artist };
+    let songs = ctx.core.lock().unwrap().browse(&b);
     Json(songs).into_response()
+}
+
+async fn artists(State(ctx): State<Ctx>, Query(q): Query<KeyQ>) -> Response {
+    if !authorized(&ctx, &q.k) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let a = ctx.core.lock().unwrap().artists();
+    Json(a).into_response()
+}
+
+/// Cover art and music videos (with Range support so the TV can seek in videos).
+async fn media(
+    State(ctx): State<Ctx>,
+    Path((id, kind)): Path<(String, String)>,
+    Query(q): Query<KeyQ>,
+    req: Request<Body>,
+) -> Response {
+    if !authorized(&ctx, &q.k) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let path = {
+        let c = ctx.core.lock().unwrap();
+        c.song(&id).and_then(|s| match kind.as_str() {
+            "cover" => s.cover.clone(),
+            "video" => s.video.clone(),
+            _ => None,
+        })
+    };
+    let Some(path) = path else { return StatusCode::NOT_FOUND.into_response() };
+    match ServeFile::new(path).oneshot(req).await {
+        Ok(r) => {
+            let mut r = r.map(Body::new);
+            r.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, header::HeaderValue::from_static("*"));
+            r.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("max-age=3600"));
+            r
+        }
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 async fn state(State(ctx): State<Ctx>, Query(q): Query<KeyQ>) -> Response {

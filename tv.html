@@ -8,11 +8,14 @@
 </head>
 <body>
 <div id="bg"><div class="blob a"></div><div class="blob b"></div><div class="blob c"></div></div>
-<video id="video" muted playsinline hidden></video>
-<div id="osd-title" class="osd" hidden><div class="t"></div><div class="a"></div><div class="s"></div></div>
-<div id="osd-count" class="osd" hidden></div>
+<video id="video" muted playsinline preload="auto" hidden></video>
+<div id="shade"></div>
+<div id="osd-title" class="osd" hidden><div class="tag">現在演唱</div><div class="t"></div><div class="a"></div><div class="s"></div></div>
 <div id="osd-next" class="osd" hidden></div>
-<div id="lyrics"></div>
+<div id="stage">
+  <div id="intro" hidden></div>
+  <div id="lyrics"></div>
+</div>
 <script type="module" src="/src/tv/main.ts"></script>
 </body>
 </html>

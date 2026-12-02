@@ -1,7 +1,9 @@
-//! Shared app state: library, queue, now playing, playback clock.
+//! Shared app state: library, queue, now playing, playback clock, favourites.
 //! The console (Tauri) and phones (LAN server) both go through `Core::apply`.
 
-use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -9,45 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::engine::ffi::{self, EngineStatus};
+use crate::library::{self, Song, SongPub};
 
 pub type Shared = Arc<Mutex<Core>>;
-
-#[derive(Clone, Debug)]
-pub enum Source {
-    Demo(u32),
-    Wav(PathBuf),
-}
-
-#[derive(Clone, Debug)]
-pub struct Song {
-    pub id: String,
-    pub title: String,
-    pub artist: String,
-    pub source: Source,
-    pub lrc: Option<PathBuf>,
-    pub demo_lrc: Option<String>,
-}
-
-#[derive(Serialize, Clone, Debug)]
-pub struct SongPub {
-    pub id: String,
-    pub title: String,
-    pub artist: String,
-    pub demo: bool,
-    pub lyrics: bool,
-}
-
-impl Song {
-    pub fn public(&self) -> SongPub {
-        SongPub {
-            id: self.id.clone(),
-            title: self.title.clone(),
-            artist: self.artist.clone(),
-            demo: matches!(self.source, Source::Demo(_)),
-            lyrics: self.lrc.is_some() || self.demo_lrc.is_some(),
-        }
-    }
-}
 
 #[derive(Clone, Debug)]
 pub struct QueueItem {
@@ -69,11 +35,45 @@ pub enum Cmd {
     },
     Remove { qid: u64 },
     Move { qid: u64, delta: i32 },
+    Clear,
     Skip,
     Toggle,
     Restart,
     Gain { value: f32 },
     Seek { seconds: f64 },
+    Favorite { song_id: String },
+}
+
+#[derive(Deserialize, Default, Debug)]
+pub struct Browse {
+    #[serde(default)]
+    pub q: String,
+    /// all | fav | recent | new | artist
+    #[serde(default)]
+    pub view: String,
+    #[serde(default)]
+    pub artist: String,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct UserData {
+    favorites: Vec<String>,
+    recent: Vec<String>,
+    music_dir: Option<PathBuf>,
+}
+
+/// A song whose audio still has to be decoded off the lock.
+pub struct PendingLoad {
+    pub qid: u64,
+    pub path: PathBuf,
+    /// Shared load counter; when it no longer equals `qid` the decode is stale.
+    pub current: Arc<AtomicU64>,
+}
+
+impl PendingLoad {
+    pub fn is_stale(&self) -> bool {
+        self.current.load(Ordering::Relaxed) != self.qid
+    }
 }
 
 pub struct Core {
@@ -85,17 +85,34 @@ pub struct Core {
     next_qid: u64,
     pub version: u64,
     pub playing: bool,
+    pub loading: bool,
+    pub load_error: String,
     pub gain: f32,
     pub phones: usize,
+    favorites: Vec<String>,
+    recent: Vec<String>,
+    data_file: Option<PathBuf>,
+    pending: Option<PendingLoad>,
+    /// qid of the song whose audio is wanted right now (0 = none); decoders poll it.
+    loading_qid: Arc<AtomicU64>,
     // Software clock, used when no audio device is open so the TV and phones still work.
     vbase: f64,
     vstart: Option<Instant>,
 }
 
 impl Core {
-    pub fn new() -> Self {
+    pub fn new(data_dir: Option<PathBuf>) -> Self {
         let mut engine = ffi::new_engine();
         engine.pin_mut().set_music_gain(0.8);
+        let data_file = data_dir.map(|d| {
+            let _ = std::fs::create_dir_all(&d);
+            d.join("kara-user.json")
+        });
+        let user: UserData = data_file
+            .as_ref()
+            .and_then(|f| std::fs::read(f).ok())
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
         let mut c = Core {
             engine,
             library: Vec::new(),
@@ -105,13 +122,21 @@ impl Core {
             next_qid: 1,
             version: 1,
             playing: false,
+            loading: false,
+            load_error: String::new(),
             gain: 0.8,
             phones: 0,
+            favorites: user.favorites,
+            recent: user.recent,
+            data_file,
+            pending: None,
+            loading_qid: Arc::new(AtomicU64::new(0)),
             vbase: 0.0,
             vstart: None,
         };
         let dir = std::env::var_os("KARA_MUSIC_DIR")
             .map(PathBuf::from)
+            .or(user.music_dir)
             .or_else(|| home_dir().map(|h| h.join("Music").join("Kara")));
         let _ = c.set_music_dir(dir);
         c
@@ -121,61 +146,87 @@ impl Core {
         self.version += 1;
     }
 
+    fn save_user(&self) {
+        let Some(f) = &self.data_file else { return };
+        let u = UserData {
+            favorites: self.favorites.clone(),
+            recent: self.recent.clone(),
+            music_dir: self.music_dir.clone(),
+        };
+        if let Ok(b) = serde_json::to_vec_pretty(&u) {
+            let _ = std::fs::write(f, b);
+        }
+    }
+
     // ---------- library ----------
 
     pub fn set_music_dir(&mut self, dir: Option<PathBuf>) -> Result<usize, String> {
-        let mut lib = demo_songs();
+        let mut lib = library::demo_songs();
+        let mut result = Ok(0);
         if let Some(d) = &dir {
-            if !d.is_dir() {
-                self.library = lib;
-                self.music_dir = dir.clone();
-                self.touch();
-                return Err(format!("找不到資料夾：{}", d.display()));
-            }
-            let mut files = Vec::new();
-            walk(d, 0, &mut files);
-            files.sort();
-            for f in files {
-                lib.push(song_from_file(&f));
+            if d.is_dir() {
+                let found = library::scan(d);
+                result = Ok(found.len());
+                lib.extend(found);
+            } else {
+                result = Err(format!("找不到資料夾：{}", d.display()));
             }
         }
-        let n = lib.len() - 2;
         self.library = lib;
         self.music_dir = dir;
+        self.save_user();
         self.touch();
-        Ok(n)
-    }
-
-    pub fn search(&self, q: &str) -> Vec<SongPub> {
-        let q = q.trim().to_lowercase();
-        self.library
-            .iter()
-            .filter(|s| {
-                q.is_empty()
-                    || s.title.to_lowercase().contains(&q)
-                    || s.artist.to_lowercase().contains(&q)
-            })
-            .map(Song::public)
-            .collect()
+        result
     }
 
     pub fn song(&self, id: &str) -> Option<&Song> {
         self.library.iter().find(|s| s.id == id)
     }
 
-    pub fn lyrics(&self, id: &str) -> String {
-        match self.song(id) {
-            Some(s) => {
-                if let Some(t) = &s.demo_lrc {
-                    t.clone()
-                } else if let Some(p) = &s.lrc {
-                    read_text(p).unwrap_or_default()
-                } else {
-                    String::new()
-                }
+    pub fn public(&self, s: &Song) -> SongPub {
+        s.public(self.favorites.iter().any(|f| f == &s.id))
+    }
+
+    pub fn browse(&self, b: &Browse) -> Vec<SongPub> {
+        let q = b.q.trim().to_lowercase();
+        let matches = |s: &&Song| {
+            q.is_empty() || s.title.to_lowercase().contains(&q) || s.artist.to_lowercase().contains(&q)
+        };
+        let list: Vec<&Song> = match b.view.as_str() {
+            "fav" => self.favorites.iter().filter_map(|id| self.song(id)).collect(),
+            "recent" => self.recent.iter().filter_map(|id| self.song(id)).collect(),
+            "new" => {
+                let mut v: Vec<&Song> = self.library.iter().filter(|s| s.demo.is_none()).collect();
+                v.sort_by(|a, b| b.added.cmp(&a.added));
+                v
             }
-            None => String::new(),
+            "artist" => self.library.iter().filter(|s| s.artist == b.artist).collect(),
+            _ => self.library.iter().collect(),
+        };
+        list.into_iter().filter(matches).map(|s| self.public(s)).collect()
+    }
+
+    pub fn artists(&self) -> Vec<Value> {
+        let mut m: BTreeMap<&str, (usize, Option<&str>)> = BTreeMap::new();
+        for s in &self.library {
+            if s.artist.is_empty() {
+                continue;
+            }
+            let e = m.entry(&s.artist).or_insert((0, None));
+            e.0 += 1;
+            if e.1.is_none() && s.cover.is_some() {
+                e.1 = Some(&s.id);
+            }
         }
+        let mut v: Vec<_> = m.into_iter().collect();
+        v.sort_by(|a, b| b.1 .0.cmp(&a.1 .0).then(a.0.cmp(b.0)));
+        v.into_iter()
+            .map(|(name, (count, cover))| json!({"name": name, "count": count, "cover": cover}))
+            .collect()
+    }
+
+    pub fn lyrics(&self, id: &str) -> String {
+        self.song(id).map(|s| s.lyrics_lrc()).unwrap_or_default()
     }
 
     // ---------- commands ----------
@@ -199,7 +250,6 @@ impl Core {
                 } else {
                     self.queue.push(item);
                 }
-                // Nothing playing yet: start right away.
                 if self.now.is_none() {
                     self.advance();
                 }
@@ -216,16 +266,17 @@ impl Core {
                     self.queue.insert(j, item);
                 }
             }
+            Cmd::Clear => self.queue.clear(),
             Cmd::Skip => self.advance(),
             Cmd::Toggle => {
                 if self.now.is_none() {
                     self.advance();
-                } else {
+                } else if !self.loading {
                     self.set_playing(!self.playing);
                 }
             }
             Cmd::Restart => {
-                if self.now.is_some() {
+                if self.now.is_some() && !self.loading {
                     self.seek(0.0);
                     self.set_playing(true);
                 }
@@ -234,7 +285,22 @@ impl Core {
                 self.gain = value.clamp(0.0, 1.0);
                 self.engine.pin_mut().set_music_gain(self.gain);
             }
-            Cmd::Seek { seconds } => self.seek(seconds),
+            Cmd::Seek { seconds } => {
+                if !self.loading {
+                    self.seek(seconds)
+                }
+            }
+            Cmd::Favorite { song_id } => {
+                if self.song(&song_id).is_none() {
+                    return Err("找不到這首歌".into());
+                }
+                if let Some(i) = self.favorites.iter().position(|f| f == &song_id) {
+                    self.favorites.remove(i);
+                } else {
+                    self.favorites.insert(0, song_id);
+                }
+                self.save_user();
+            }
         }
         self.touch();
         Ok(())
@@ -243,28 +309,68 @@ impl Core {
     /// Start the next queued song, or stop if the queue is empty.
     pub fn advance(&mut self) {
         self.set_playing(false);
+        self.pending = None;
+        self.loading_qid.store(0, Ordering::Relaxed);
+        self.loading = false;
+        self.load_error.clear();
+        self.vbase = 0.0;
         if self.queue.is_empty() {
             self.now = None;
-            self.vbase = 0.0;
             self.touch();
             return;
         }
         let item = self.queue.remove(0);
         let song = self.song(&item.song_id).cloned();
+        let qid = item.qid;
         self.now = Some(item);
         if let Some(song) = song {
-            match &song.source {
-                Source::Demo(v) => self.engine.pin_mut().load_demo(*v),
-                Source::Wav(p) => {
-                    let err = self.engine.pin_mut().load_wav(&p.to_string_lossy());
-                    if !err.is_empty() {
-                        eprintln!("[kara] {err}");
-                    }
-                }
+            self.recent.retain(|r| r != &song.id);
+            self.recent.insert(0, song.id.clone());
+            self.recent.truncate(50);
+            self.save_user();
+            if let Some(v) = song.demo {
+                self.engine.pin_mut().load_demo(v);
+                self.seek(0.0);
+                self.set_playing(true);
+            } else if let Some(p) = song.audio {
+                // Decoding can take a second: done on another thread, see `finish_load`.
+                self.loading = true;
+                self.loading_qid.store(qid, Ordering::Relaxed);
+                self.pending = Some(PendingLoad { qid, path: p, current: self.loading_qid.clone() });
             }
         }
-        self.seek(0.0);
-        self.set_playing(true);
+        self.touch();
+    }
+
+    pub fn take_pending(&mut self) -> Option<PendingLoad> {
+        self.pending.take()
+    }
+
+    pub fn finish_load(&mut self, qid: u64, pcm: Result<crate::media::Pcm, String>) {
+        if self.now.as_ref().map(|n| n.qid) != Some(qid) {
+            return; // skipped meanwhile
+        }
+        self.loading = false;
+        self.loading_qid.store(0, Ordering::Relaxed);
+        match pcm {
+            Ok(p) => {
+                let err = self.engine.pin_mut().load_pcm(&p.data, p.channels, p.rate);
+                if err.is_empty() {
+                    self.seek(0.0);
+                    self.set_playing(true);
+                } else {
+                    self.load_error = err.to_string();
+                }
+            }
+            Err(e) => {
+                eprintln!("[kara] {e}");
+                // Do not get stuck on a broken file; keep the message for the console.
+                self.advance();
+                self.load_error = e;
+                self.touch();
+                return;
+            }
+        }
         self.touch();
     }
 
@@ -298,11 +404,14 @@ impl Core {
     /// Called ~30 times a second. Returns the engine status with the effective position.
     pub fn tick(&mut self) -> EngineStatus {
         let mut st = self.engine.status();
-        if !st.open {
+        if self.loading || self.now.is_none() {
+            st.position = 0.0;
+            st.duration = 0.0;
+        } else if !st.open {
             st.position = self.vpos().min(st.duration);
         }
         st.playing = self.playing;
-        if self.playing && self.now.is_some() && st.duration > 0.0 && st.position >= st.duration - 0.02 {
+        if self.playing && !self.loading && self.now.is_some() && st.duration > 0.0 && st.position >= st.duration - 0.02 {
             self.advance();
         }
         st
@@ -330,29 +439,33 @@ impl Core {
 
     pub fn state_json(&self) -> Value {
         let item = |q: &QueueItem| {
+            let song = self.song(&q.song_id);
             json!({
                 "qid": q.qid,
                 "singer": q.singer,
                 "from": q.from,
-                "song": self.song(&q.song_id).map(Song::public),
+                "song": song.map(|s| self.public(s)),
             })
         };
+        let now_song = self.now.as_ref().and_then(|n| self.song(&n.song_id));
         json!({
             "type": "state",
             "version": self.version,
             "now": self.now.as_ref().map(item),
+            "video_gap": now_song.map(|s| s.video_gap).unwrap_or(0.0),
             "queue": self.queue.iter().map(item).collect::<Vec<_>>(),
             "playing": self.playing,
+            "loading": self.loading,
+            "load_error": self.load_error,
             "gain": self.gain,
             "phones": self.phones,
             "library_size": self.library.len(),
+            "favorites": self.favorites.len(),
             "music_dir": self.music_dir.as_ref().map(|d| d.display().to_string()),
             "audio_open": self.engine.status().open,
         })
     }
 }
-
-// ---------- helpers ----------
 
 fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
@@ -360,155 +473,18 @@ fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-    if depth > 3 {
-        return;
-    }
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    for e in rd.flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            walk(&p, depth + 1, out);
-        } else if p
-            .extension()
-            .map(|x| x.eq_ignore_ascii_case("wav"))
-            .unwrap_or(false)
-        {
-            out.push(p);
-        }
-    }
-}
-
-fn read_text(p: &Path) -> Option<String> {
-    let bytes = std::fs::read(p).ok()?;
-    let s = String::from_utf8_lossy(&bytes);
-    Some(s.trim_start_matches('\u{feff}').to_string())
-}
-
-fn lrc_tag(text: &str, tag: &str) -> Option<String> {
-    let key = format!("[{tag}:");
-    text.lines().find_map(|l| {
-        let l = l.trim();
-        l.strip_prefix(&key)
-            .and_then(|r| r.strip_suffix(']'))
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
-    })
-}
-
-fn song_from_file(p: &Path) -> Song {
-    let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-    let lrc_path = p.with_extension("lrc");
-    let lrc = lrc_path.is_file().then_some(lrc_path);
-    // "歌手 - 歌名" file names
-    let (mut artist, mut title) = match stem.split_once(" - ") {
-        Some((a, t)) => (a.trim().to_string(), t.trim().to_string()),
-        None => (String::new(), stem.clone()),
-    };
-    if let Some(text) = lrc.as_ref().and_then(|l| read_text(l)) {
-        if let Some(t) = lrc_tag(&text, "ti") {
-            title = t;
-        }
-        if let Some(a) = lrc_tag(&text, "ar") {
-            artist = a;
-        }
-    }
-    Song {
-        id: format!("f{:016x}", fnv(&p.to_string_lossy())),
-        title,
-        artist,
-        source: Source::Wav(p.to_path_buf()),
-        lrc,
-        demo_lrc: None,
-    }
-}
-
-fn fnv(s: &str) -> u64 {
-    let mut h: u64 = 0xcbf29ce484222325;
-    for b in s.bytes() {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x100000001b3);
-    }
-    h
-}
-
-fn ts(t: f64) -> String {
-    let m = (t / 60.0).floor() as u32;
-    let s = t - m as f64 * 60.0;
-    format!("{m:02}:{s:05.2}")
-}
-
-/// Builds an enhanced (word-level) LRC for the synthesised demo songs.
-fn demo_lrc(title: &str, artist: &str, starts: &[f64], sing: f64, lines: &[&str]) -> String {
-    let mut out = format!("[ti:{title}]\n[ar:{artist}]\n");
-    for (line, &start) in lines.iter().zip(starts) {
-        let chars: Vec<char> = line.chars().collect();
-        let step = sing / chars.len() as f64;
-        out.push_str(&format!("[{}]", ts(start)));
-        for (i, ch) in chars.iter().enumerate() {
-            out.push_str(&format!("<{}>{ch}", ts(start + i as f64 * step)));
-        }
-        out.push_str(&format!("<{}>\n", ts(start + sing)));
-    }
-    out
-}
-
-fn demo_songs() -> Vec<Song> {
-    let a = demo_lrc(
-        "夜車",
-        "Kara 示範",
-        &[4.0, 9.5, 15.0, 20.5, 26.0, 31.5],
-        4.2,
-        &[
-            "窗外的燈一盞一盞往後退",
-            "我把城市的名字輕輕念一遍",
-            "你說明天會比今天更遠",
-            "可我只想停在這個站前",
-            "夜車穿過沒有名字的山",
-            "把思念唱成最長的一段",
-        ],
-    );
-    let b = demo_lrc(
-        "晴天備忘錄",
-        "Kara 示範",
-        &[3.0, 8.0, 13.0, 18.0, 23.0, 28.0],
-        3.8,
-        &[
-            "把雨傘留在昨天的門口",
-            "今天的風剛好吹向你左手",
-            "咖啡涼了也沒有關係",
-            "我們慢慢說完這個週末",
-            "陽光爬上書架第三層",
-            "像一封不用回的信",
-        ],
-    );
-    vec![
-        Song {
-            id: "demo-0".into(),
-            title: "夜車".into(),
-            artist: "Kara 示範".into(),
-            source: Source::Demo(0),
-            lrc: None,
-            demo_lrc: Some(a),
-        },
-        Song {
-            id: "demo-1".into(),
-            title: "晴天備忘錄".into(),
-            artist: "Kara 示範".into(),
-            source: Source::Demo(1),
-            lrc: None,
-            demo_lrc: Some(b),
-        },
-    ]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn core() -> Core {
+        std::env::set_var("KARA_MUSIC_DIR", "/nonexistent-kara-test");
+        Core::new(None)
+    }
+
     #[test]
     fn queue_flow() {
-        let mut c = Core::new();
+        let mut c = core();
         c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "A".into(), front: false }, "console").unwrap();
         assert_eq!(c.now.as_ref().unwrap().singer, "A");
         assert!(c.playing);
@@ -523,12 +499,61 @@ mod tests {
         assert!(c.apply(Cmd::Add { song_id: "nope".into(), singer: "".into(), front: false }, "x").is_err());
         let st = c.tick();
         assert!((st.duration - 34.0).abs() < 0.01);
+        c.apply(Cmd::Clear, "console").unwrap();
+        assert!(c.queue.is_empty());
     }
 
     #[test]
-    fn demo_lrc_has_word_tags() {
-        let s = &demo_songs()[0];
-        let l = s.demo_lrc.as_ref().unwrap();
-        assert!(l.contains("[00:04.00]<00:04.00>窗"));
+    fn decode_error_is_kept_and_skips_on() {
+        let mut c = core();
+        c.library.push(library::Song {
+            id: "bad".into(),
+            title: "壞檔".into(),
+            artist: String::new(),
+            audio: Some("/nonexistent/bad.mp3".into()),
+            demo: None,
+            lyrics: library::Lyrics::None,
+            cover: None,
+            video: None,
+            video_gap: 0.0,
+            instrumental: false,
+            pitch: false,
+            added: 0,
+        });
+        c.apply(Cmd::Add { song_id: "bad".into(), singer: "".into(), front: false }, "c").unwrap();
+        c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "".into(), front: false }, "c").unwrap();
+        let p = c.take_pending().unwrap();
+        assert!(!p.is_stale());
+        let qid = p.qid;
+        let r = crate::media::decode(&p.path, &|| p.is_stale());
+        c.finish_load(qid, r);
+        assert!(!c.load_error.is_empty());
+        assert_eq!(c.now.as_ref().unwrap().song_id, "demo-0");
+    }
+
+    #[test]
+    fn skipping_marks_pending_decode_stale() {
+        let mut c = core();
+        c.library.push(library::Song {
+            id: "f".into(), title: "f".into(), artist: String::new(), audio: Some("/x.mp3".into()), demo: None,
+            lyrics: library::Lyrics::None, cover: None, video: None, video_gap: 0.0, instrumental: false, pitch: false, added: 0,
+        });
+        c.apply(Cmd::Add { song_id: "f".into(), singer: "".into(), front: false }, "c").unwrap();
+        let p = c.take_pending().unwrap();
+        c.apply(Cmd::Skip, "c").unwrap();
+        assert!(p.is_stale());
+    }
+
+    #[test]
+    fn favorites_and_recent() {
+        let mut c = core();
+        c.apply(Cmd::Favorite { song_id: "demo-1".into() }, "phone").unwrap();
+        assert_eq!(c.browse(&Browse { view: "fav".into(), ..Default::default() }).len(), 1);
+        c.apply(Cmd::Favorite { song_id: "demo-1".into() }, "phone").unwrap();
+        assert!(c.browse(&Browse { view: "fav".into(), ..Default::default() }).is_empty());
+        c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "".into(), front: false }, "c").unwrap();
+        let r = c.browse(&Browse { view: "recent".into(), ..Default::default() });
+        assert_eq!(r[0].id, "demo-0");
+        assert_eq!(c.artists()[0]["name"], "Kara 示範");
     }
 }

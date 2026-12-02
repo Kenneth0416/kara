@@ -147,6 +147,23 @@ rust::String Engine::load_wav(rust::Str path) {
   return rust::String();
 }
 
+rust::String Engine::load_pcm(rust::Slice<const float> data, uint32_t channels, uint32_t rate) {
+  if (channels == 0 || rate == 0 || data.size() < channels) return rust::String("音訊資料是空的");
+  const size_t frames = data.size() / channels;
+  std::vector<float> stereo(frames * 2);
+  for (size_t i = 0; i < frames; ++i) {
+    const float l = data[i * channels];
+    const float r = channels > 1 ? data[i * channels + 1] : l;
+    stereo[i * 2] = l;
+    stereo[i * 2 + 1] = r;
+  }
+  auto t = std::make_unique<Track>();
+  t->data = resample_stereo(stereo, rate, sample_rate_);
+  t->frames = static_cast<int64_t>(t->data.size() / 2);
+  swap_track(std::move(t));
+  return rust::String();
+}
+
 // Synthesised demo backing tracks, so the skeleton runs without any music files.
 // variant 0: 80 BPM, 38 s, C - Am - F - G   variant 1: 96 BPM, 34 s, F - G - Em - Am
 void Engine::load_demo(uint32_t variant) {
