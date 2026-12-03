@@ -495,6 +495,8 @@ impl Core {
         self.airplay.title.clear();
         self.airplay.artist.clear();
         self.airplay.last_audio = None;
+        // Waiting AirPlay items would play silence and never end by themselves.
+        self.queue.retain(|q| q.song_id != LIVE_AIRPLAY);
         if self.live_source == Some("airplay") {
             self.advance();
         }
@@ -943,6 +945,13 @@ mod tests {
         assert!(!c.airplay.waiting);
         c.apply(Cmd::Skip, "phone").unwrap();
         assert_eq!(c.live_source, None);
+        // Queued behind a song, then the phone stops: the waiting item goes away.
+        c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "A".into(), front: false }, "c").unwrap();
+        c.apply(Cmd::AddLive { source: "airplay".into(), title: "".into(), singer: "B".into(), front: false }, "phone").unwrap();
+        assert_eq!(c.queue.len(), 1);
+        c.airplay_ended();
+        assert!(c.queue.is_empty());
+        assert_eq!(c.now.as_ref().unwrap().song_id, "demo-0");
     }
 
     #[test]

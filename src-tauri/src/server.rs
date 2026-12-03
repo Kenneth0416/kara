@@ -167,11 +167,12 @@ fn upload_err(msg: &str) -> Response {
 }
 
 pub fn save_upload(core: &Shared, q: &UploadQ, bytes: &[u8]) -> Result<serde_json::Value, String> {
-    use crate::media::{has_ext, AUDIO_EXT};
+    use crate::media::{has_ext, AUDIO_EXT, LIST_EXT};
     let orig = std::path::Path::new(&q.name);
     let ext = orig.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     let is_lrc = ext == "lrc";
-    if !is_lrc && !has_ext(orig, AUDIO_EXT) {
+    // Only formats the library scanner lists as songs (not .aac / audio-only .mp4).
+    if !is_lrc && !has_ext(orig, LIST_EXT) {
         return Err("只能上傳音訊檔（MP3、M4A、WAV、FLAC、OGG）或 .lrc 歌詞".into());
     }
     if bytes.is_empty() {
@@ -202,14 +203,27 @@ pub fn save_upload(core: &Shared, q: &UploadQ, bytes: &[u8]) -> Result<serde_jso
     };
     let base = if base.is_empty() { "上傳的歌".to_string() } else { base };
     // Never overwrite: "名字", "名字 2", "名字 3"…
-    let mut stem = base.clone();
-    let mut n = 2;
-    while crate::media::AUDIO_EXT.iter().any(|e| dir.join(format!("{stem}.{e}")).exists()) {
-        stem = format!("{base} {n}");
+    // Never overwrite: "名字", "名字 2", "名字 3"… The file is reserved with create_new,
+    // so two phones uploading the same song at once still get different names.
+    let mut n = 1;
+    let (stem, path, mut file) = loop {
+        let stem = if n == 1 { base.clone() } else { format!("{base} {n}") };
         n += 1;
+        if AUDIO_EXT.iter().any(|e| dir.join(format!("{stem}.{e}")).exists()) {
+            continue;
+        }
+        let path = dir.join(format!("{stem}.{ext}"));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(f) => break (stem, path, f),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("存檔失敗：{e}")),
+        }
+    };
+    if let Err(e) = std::io::Write::write_all(&mut file, bytes) {
+        let _ = std::fs::remove_file(&path);
+        return Err(format!("存檔失敗：{e}"));
     }
-    let path = dir.join(format!("{stem}.{ext}"));
-    std::fs::write(&path, bytes).map_err(|e| format!("存檔失敗：{e}"))?;
+    drop(file);
     // Check that it plays before adding it.
     if let Err(e) = crate::media::decode(&path, &|| false) {
         let _ = std::fs::remove_file(&path);
@@ -387,6 +401,7 @@ mod tests {
         assert!(core.lock().unwrap().song(&id).unwrap().public(false).lyrics);
         assert!(save_upload(&core, &q("a.lrc", "", "", "沒有這首"), b"x").is_err());
         assert!(save_upload(&core, &q("a.exe", "", "", ""), b"x").is_err());
+        assert!(save_upload(&core, &q("a.aac", "", "", ""), b"x").is_err());
         // Not audio at all: rejected and removed.
         assert!(save_upload(&core, &q("bad.mp3", "壞", "", ""), b"not audio").is_err());
         assert!(!dir.join(UPLOAD_DIR).join("壞.mp3").exists());
