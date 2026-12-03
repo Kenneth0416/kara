@@ -45,6 +45,20 @@ class Engine {
   void set_music_gain(float gain);
   void start_latency_test();
 
+  // ---- Live source ("temporary song": AirPlay, Bluetooth, line-in) ----
+  // While live mode is on, the backing track is replaced by whatever is pushed
+  // into the live ring buffer. It goes through the same music gain.
+  void set_live(bool on);
+  // Producer side (one producer at a time): interleaved samples at any rate and channel count.
+  // Resampled to the engine rate, with a slow drift correction that keeps ~100 ms buffered.
+  void push_live(rust::Slice<const float> data, uint32_t channels, uint32_t rate);
+  // Captures a second audio device (a loopback driver, a line-in, or on Windows the
+  // loopback of an output device) into the live ring. Empty string on success.
+  rust::String open_live_device(uint32_t device_id, uint32_t first_channel);
+  void close_live_device();
+  // Renders `frames` frames without an audio device (tests and diagnostics).
+  rust::Vec<float> render_offline(uint32_t frames);
+
   EngineStatus status() const;
 
   // Called from the audio callback only.
@@ -53,6 +67,14 @@ class Engine {
 
  private:
   void swap_track(std::unique_ptr<Track> next);
+  void push_frames(const float* data, size_t frames, uint32_t channels, uint32_t rate);
+  void mix_live(float* out, unsigned int frames, float gain);
+
+ public:
+  // Called from the live device callback only.
+  int process_live_input(const float* in, unsigned int frames);
+
+ private:
 
   std::unique_ptr<RtAudio> rt_;
   uint32_t sample_rate_ = 48000;
@@ -68,6 +90,27 @@ class Engine {
   std::atomic<int64_t> pos_{0};
   std::atomic<float> gain_{0.8f};
   std::atomic<float> level_[2] = {{0.f}, {0.f}};
+
+  // Live ring buffer: single producer (Rust reader thread or live device callback),
+  // single consumer (the main audio callback). Positions count frames and only grow.
+  static constexpr int64_t kLiveCap = 1 << 18;  // frames, ~5.4 s at 48 kHz
+  std::vector<float> live_buf_ = std::vector<float>(static_cast<size_t>(kLiveCap) * 2, 0.f);
+  std::atomic<int64_t> live_w_{0};
+  std::atomic<int64_t> live_r_{0};
+  std::atomic<bool> live_on_{false};
+  std::atomic<bool> live_reset_{false};
+  std::atomic<int64_t> live_start_{0};   // consumer drops what is buffered (set when live turns on)
+  std::atomic<float> live_level_{0.f};
+  std::atomic<uint32_t> live_underruns_{0};
+  bool live_primed_ = false;              // callback-only
+  // Resampler state (producer only)
+  float rs_prev_[2] = {0.f, 0.f};
+  double rs_phase_ = 0.0;
+  uint32_t rs_rate_ = 0;
+  // Second device for capture
+  std::unique_ptr<RtAudio> rt_live_;
+  uint32_t live_dev_channels_ = 0;
+  uint32_t live_dev_rate_ = 0;
 
   // Latency test: 0 idle, 1 armed, 2 listening, 3 done, 4 failed
   std::atomic<int> lat_state_{0};

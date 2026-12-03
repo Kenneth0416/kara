@@ -85,6 +85,29 @@ li .art { width:58px; height:50px; }
 .empty b { display:block; color:var(--text); font-size:16px; margin-bottom:6px; }
 .back { color:var(--accent); font-weight:600; margin-bottom:10px; }
 .toast { position:fixed; left:50%; bottom:calc(22px + env(safe-area-inset-bottom)); transform:translateX(-50%); background:var(--text); color:var(--bg); padding:11px 18px; border-radius:99px; font-weight:700; font-size:14px; box-shadow:0 8px 24px rgba(0,0,0,.45); max-width:90vw; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.panel { background:var(--surface); box-shadow:var(--edge); border-radius:calc(var(--radius) + 4px); padding:14px; margin-bottom:12px; }
+.panel h3 { font-family:var(--font-display); font-size:16px; margin-bottom:4px; display:flex; align-items:center; gap:8px; }
+.panel h3 svg { color:var(--accent); }
+.panel p { font-size:13px; color:var(--text2); margin-bottom:10px; }
+.panel .row { margin-bottom:8px; }
+.panel input[type=text] { background:var(--surface2); }
+.pick { display:block; text-align:center; padding:14px; border-radius:var(--radius); border:1.5px dashed var(--muted); color:var(--text2); font-weight:600; margin-bottom:10px; }
+.pick input { display:none; }
+.check { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--text2); margin-bottom:8px; }
+.check input { width:auto; accent-color:var(--accent); }
+.btn { width:100%; padding:12px; border-radius:var(--radius); background:var(--accent); color:var(--on-accent); font-weight:800; font-family:var(--font-display); }
+.btn.soft { background:var(--surface2); color:var(--text); }
+.btns { display:flex; gap:8px; }
+.prog { height:6px; border-radius:3px; background:var(--surface2); overflow:hidden; margin-top:8px; }
+.prog i { display:block; height:100%; width:0; background:var(--accent); transition:width .2s; }
+.panel .small, .small { font-size:12px; }
+.state-on { color:var(--accent); font-weight:700; }
+.state-warn { color:var(--warn); }
+.jobs li { font-size:13px; }
+.jobs .s { white-space:normal; }
+.banner { margin:10px 16px 0; padding:11px 14px; border-radius:var(--radius); background:var(--accent); color:var(--on-accent); font-weight:700; display:flex; align-items:center; gap:10px; }
+.banner span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.banner button { background:rgba(0,0,0,.18); padding:6px 12px; border-radius:99px; font-weight:800; color:inherit; }
 .blocked { margin:60px 28px; text-align:center; color:var(--muted); }
 .blocked b { display:block; color:var(--text); font-size:20px; margin-bottom:8px; }
 
@@ -247,9 +270,11 @@ li .art { width:58px; height:50px; }
     </div>
     <label class="vol" style="margin-top:12px"><svg viewBox="0 0 24 24"><path d="M4 10h4l5-4v12l-5-4H4z" class="fill"/><path d="M17 9a4 4 0 0 1 0 6"/></svg><span style="font-size:12px">伴奏</span><input type="range" id="gain" min="0" max="100" value="80" style="flex:1;width:auto"/></label>
   </section>
+  <div class="banner" id="ap-banner" hidden><span id="ap-banner-text">有人在用 AirPlay 播歌</span><button id="ap-banner-btn">插播</button></div>
   <nav class="tabs">
     <button id="tab-songs" class="on">點歌</button>
     <button id="tab-queue">已點 <span id="qcount"></span></button>
+    <button id="tab-more">加歌</button>
   </nav>
   <main>
     <div id="pane-songs">
@@ -267,6 +292,34 @@ li .art { width:58px; height:50px; }
       <div id="songs"></div>
     </div>
     <div id="pane-queue" hidden><ul id="queue"></ul></div>
+    <div id="pane-more" hidden>
+      <div class="panel">
+        <h3><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 15v4h14v-4"/></svg>上傳歌曲到歌庫</h3>
+        <p>歌庫沒有的歌，從手機挑一個音訊檔傳上去。AI 會把原唱人聲去掉做成伴奏（要幾分鐘），之後每次都能唱。可以順便傳同名的 .lrc 歌詞。</p>
+        <label class="pick" id="pick"><input type="file" id="file" accept="audio/*,.mp3,.m4a,.wav,.flac,.ogg,.lrc" multiple /><span id="pick-text">選擇音訊檔（可加 .lrc 歌詞）</span></label>
+        <div class="row"><input type="text" id="up-title" placeholder="歌名" maxlength="40" /><input type="text" id="up-artist" placeholder="歌手" maxlength="30" /></div>
+        <label class="check"><input type="checkbox" id="up-sep" checked /> 用 AI 去掉人聲做伴奏</label>
+        <label class="check"><input type="checkbox" id="up-add" checked /> 傳完就點這首</label>
+        <button class="btn" id="up-go" disabled>上傳</button>
+        <div class="prog" id="up-prog" hidden><i id="up-bar"></i></div>
+        <p class="small" id="up-note" style="margin:8px 0 0" hidden></p>
+      </div>
+      <div class="panel" id="jobs-panel" hidden>
+        <h3><svg viewBox="0 0 24 24"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg>AI 去人聲</h3>
+        <ul class="jobs" id="jobs"></ul>
+      </div>
+      <div class="panel">
+        <h3><svg viewBox="0 0 24 24"><path d="M5 17l7-7 7 7z" class="fill"/><path d="M4 4h16v10"/></svg>用 AirPlay 直接播（iPhone）</h3>
+        <p id="ap-help">打開控制中心 → 音樂卡片右上角的 AirPlay 圖示 → 選「Kara KTV」，再播手機裡的歌。音量跟伴奏一樣用上面的滑桿調。</p>
+        <p id="ap-state" class="small"></p>
+        <button class="btn soft" id="ap-add">插播 AirPlay 臨時歌曲</button>
+      </div>
+      <div class="panel" id="dev-panel" hidden>
+        <h3><svg viewBox="0 0 24 24"><path d="M7 7l10 10-5 5V2l5 5L7 17"/></svg>外部音源（藍牙／線路）</h3>
+        <p id="dev-help"></p>
+        <button class="btn soft" id="dev-add">插播外部音源</button>
+      </div>
+    </div>
   </main>
 </div>
 <div class="toast" id="toast" hidden></div>
@@ -407,6 +460,93 @@ li .art { width:58px; height:50px; }
       toast((b.dataset.front ? "已插播：" : "已點：") + b.dataset.title);
   });
 
+  // ---- add songs: upload / AirPlay / external source ----
+  var files = [];
+  function splitName(n) {
+    var st = n.replace(/\.[^.]+$/, "");
+    var i = st.indexOf(" - ");
+    return i > 0 ? { artist: st.slice(0, i).trim(), title: st.slice(i + 3).trim() } : { artist: "", title: st.trim() };
+  }
+  $("file").addEventListener("change", function () {
+    files = Array.prototype.slice.call($("file").files || []);
+    var audio = files.filter(function (f) { return !/\.lrc$/i.test(f.name); })[0];
+    var lrc = files.filter(function (f) { return /\.lrc$/i.test(f.name); })[0];
+    $("pick-text").textContent = audio ? audio.name + (lrc ? " ＋ 歌詞" : "") : "請選一個音訊檔";
+    if (audio) { var g = splitName(audio.name); $("up-title").value = g.title; $("up-artist").value = g.artist; }
+    $("up-go").disabled = !audio;
+  });
+  function put(file, params, onProgress) {
+    return new Promise(function (resolve, reject) {
+      var x = new XMLHttpRequest();
+      var qs = Object.keys(params).map(function (k) { return k + "=" + encodeURIComponent(params[k]); }).join("&");
+      x.open("POST", "/api/upload?k=" + K + "&" + qs);
+      x.upload.onprogress = function (e) { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
+      x.onload = function () {
+        var r = {}; try { r = JSON.parse(x.responseText); } catch (e) {}
+        if (x.status === 200) resolve(r); else reject(new Error(r.error || ("上傳失敗（" + x.status + "）")));
+      };
+      x.onerror = function () { reject(new Error("連線中斷，請確認還在同一個 Wi-Fi")); };
+      x.send(file);
+    });
+  }
+  function note(msg, warn) { var n = $("up-note"); n.hidden = !msg; n.textContent = msg || ""; n.className = "small" + (warn ? " state-warn" : ""); }
+  $("up-go").onclick = function () {
+    var audio = files.filter(function (f) { return !/\.lrc$/i.test(f.name); })[0];
+    var lrc = files.filter(function (f) { return /\.lrc$/i.test(f.name); })[0];
+    if (!audio) return;
+    $("up-go").disabled = true; $("up-prog").hidden = false; $("up-bar").style.width = "0"; note("上傳中…");
+    var title = $("up-title").value.trim(), artistName = $("up-artist").value.trim();
+    put(audio, { name: audio.name, title: title, artist: artistName }, function (p) { $("up-bar").style.width = (p * 100) + "%"; })
+      .then(function (r) {
+        return (lrc ? put(lrc, { name: lrc.name, stem: r.stem }) : Promise.resolve()).then(function () { return r; });
+      })
+      .then(function (r) {
+        var name = $("name").value.trim();
+        if ($("up-sep").checked && r.song_id) send({ cmd: "separate", song_id: r.song_id });
+        if ($("up-add").checked && r.song_id) send({ cmd: "add", song_id: r.song_id, singer: name, front: false });
+        note($("up-sep").checked ? "已加入歌庫。AI 去人聲在背景處理，完成前先播原曲。" : "已加入歌庫。");
+        toast("已上傳：" + (title || audio.name));
+        files = []; $("file").value = ""; $("pick-text").textContent = "選擇音訊檔（可加 .lrc 歌詞）";
+        $("up-title").value = ""; $("up-artist").value = "";
+      })
+      .catch(function (e) { note(e.message, true); $("up-go").disabled = false; })
+      .then(function () { $("up-prog").hidden = true; });
+  };
+  function addLive(source, now) {
+    var name = $("name").value.trim();
+    if (send({ cmd: "add_live", source: source, singer: name, front: true })) {
+      if (now && state && state.now) send({ cmd: "skip" });
+      toast(source === "airplay" ? "已插播 AirPlay" : "已插播外部音源");
+    }
+  }
+  $("ap-add").onclick = function () { addLive("airplay", false); };
+  $("dev-add").onclick = function () { addLive("device", false); };
+  $("ap-banner-btn").onclick = function () { addLive("airplay", false); };
+  var JOB = { queued: "排隊中", running: "處理中", done: "完成，已換成伴奏", failed: "失敗" };
+  function renderMore(s) {
+    var ap = s.airplay || {};
+    var st = $("ap-state");
+    if (!ap.enabled) { st.textContent = "點歌台還沒打開 AirPlay 接收（聲音設定 → 歌庫沒有的歌）。"; st.className = "small state-warn"; }
+    else if (!ap.running) { st.textContent = ap.error || "AirPlay 接收啟動中…"; st.className = "small state-warn"; }
+    else { st.textContent = "「" + ap.name + "」已就緒" + (ap.title ? "，正在收：" + ap.title : ""); st.className = "small state-on"; }
+    $("ap-add").disabled = !ap.enabled;
+    $("dev-panel").hidden = !s.live_device;
+    $("dev-help").textContent = s.live_device ? "手機用藍牙或線接到「" + s.live_device + "」，按下面插播。播完在已點歌曲按切歌結束。" : "";
+    var playingAirplay = s.live === "airplay";
+    $("ap-banner").hidden = !ap.waiting || playingAirplay;
+    $("ap-banner-text").textContent = "有人在用 AirPlay 播" + (ap.title ? "「" + ap.title + "」" : "歌");
+    var jobs = (s.jobs || []).slice().reverse();
+    $("jobs-panel").hidden = !jobs.length;
+    $("jobs").innerHTML = jobs.map(function (j) {
+      var pct = j.status === "running" ? " " + Math.round(j.progress * 100) + "%" : "";
+      return '<li><div class="info"><div class="t">' + esc(j.title) + '</div><div class="s' + (j.status === "failed" ? " state-warn" : "") + '">' +
+        esc(JOB[j.status] + pct + (j.error ? "：" + j.error : "")) + '</div>' +
+        (j.status === "running" ? '<div class="prog"><i style="width:' + Math.round(j.progress * 100) + '%"></i></div>' : "") + '</div></li>';
+    }).join("");
+    if (!s.upload_ok) note("點歌台還沒設定歌庫資料夾，暫時不能上傳。", true);
+    else if ($("up-note").textContent.indexOf("歌庫資料夾") >= 0) note("");
+  }
+
   // ---- state ----
   function renderState(s) {
     var prevNow = state && state.now ? state.now.qid : null;
@@ -417,12 +557,13 @@ li .art { width:58px; height:50px; }
     if ((now ? now.qid : null) !== prevNow || !$("now-art").dataset.set) {
       $("now-art").outerHTML = art(song).replace('class="art"', 'class="art" id="now-art" data-set="1"');
     }
-    $("now-tag").textContent = song ? (s.loading ? "準備中" : (s.playing ? "正在演唱" : "已暫停")) : "尚未開唱";
+    $("now-tag").textContent = song ? (s.loading ? "準備中" : song.live ? (s.playing ? "臨時歌曲 · 直播中" : "臨時歌曲 · 已靜音") : (s.playing ? "正在演唱" : "已暫停")) : "尚未開唱";
     $("now-title").textContent = song ? song.title : "點一首，開始今天的演唱";
     $("now-sub").textContent = song ? (song.artist || "未知歌手") + " · 演唱：" + now.singer : "在下面選歌，按 ＋ 加入已點";
     $("toggle").innerHTML = s.playing ? ICON.pause : ICON.play;
     var g = $("gain"); if (document.activeElement !== g) g.value = Math.round(s.gain * 100);
     $("qcount").textContent = s.queue.length ? "(" + s.queue.length + ")" : "";
+    renderMore(s);
     var mine = $("name").value.trim();
     $("queue").innerHTML = s.queue.length ? s.queue.map(function (it, i) {
       return '<li><span class="num">' + String(i + 1).padStart(2, "0") + '</span>' + art(it.song) + '<div class="info"><div class="t">' + esc(it.song ? it.song.title : "?") +
@@ -444,19 +585,21 @@ li .art { width:58px; height:50px; }
   $("toggle").innerHTML = ICON.play;
 
   function tab(which) {
-    $("tab-songs").classList.toggle("on", which === "songs");
-    $("tab-queue").classList.toggle("on", which === "queue");
-    $("pane-songs").hidden = which !== "songs";
-    $("pane-queue").hidden = which !== "queue";
+    ["songs", "queue", "more"].forEach(function (t) {
+      $("tab-" + t).classList.toggle("on", which === t);
+      $("pane-" + t).hidden = which !== t;
+    });
   }
   $("tab-songs").onclick = function () { tab("songs"); };
   $("tab-queue").onclick = function () { tab("queue"); };
+  $("tab-more").onclick = function () { tab("more"); };
 
   function frame() {
     var t = tick.playing ? tick.position + (performance.now() - tick.at) / 1000 : tick.position;
-    t = Math.min(t, tick.duration || 0);
+    var live = state && state.now && state.now.song && state.now.song.live;
+    if (!live) t = Math.min(t, tick.duration || 0);
     $("t-pos").textContent = fmt(t);
-    $("t-dur").textContent = fmt(tick.duration);
+    $("t-dur").textContent = live ? "直播" : fmt(tick.duration);
     $("bar").style.width = tick.duration ? (t / tick.duration * 100) + "%" : "0";
     requestAnimationFrame(frame);
   }

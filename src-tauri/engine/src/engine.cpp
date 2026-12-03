@@ -42,6 +42,11 @@ std::vector<float> resample_stereo(const std::vector<float>& src, uint32_t from,
   return dst;
 }
 
+int rt_live_callback(void* /*out*/, void* in, unsigned int frames, double /*time*/,
+                     RtAudioStreamStatus /*status*/, void* user) {
+  return static_cast<Engine*>(user)->process_live_input(static_cast<const float*>(in), frames);
+}
+
 double midi_hz(int note) { return 440.0 * std::pow(2.0, (note - 69) / 12.0); }
 }  // namespace
 
@@ -50,7 +55,10 @@ Engine::Engine() {
   rt_->showWarnings(false);
 }
 
-Engine::~Engine() { close(); }
+Engine::~Engine() {
+  close_live_device();
+  close();
+}
 
 rust::Vec<DeviceInfo> Engine::list_devices() {
   rust::Vec<DeviceInfo> out;
@@ -206,6 +214,10 @@ void Engine::load_demo(uint32_t variant) {
 }
 
 void Engine::play() {
+  if (live_on_.load()) {
+    playing_.store(true);
+    return;
+  }
   Track* t = track_.load();
   if (!t) return;
   if (pos_.load() >= t->frames) pos_.store(0);
@@ -233,8 +245,14 @@ EngineStatus Engine::status() const {
   Track* t = track_.load();
   s.open = open_;
   s.playing = playing_.load();
-  s.position = static_cast<double>(pos_.load()) / sample_rate_;
-  s.duration = t ? static_cast<double>(t->frames) / sample_rate_ : 0.0;
+  const bool live = live_on_.load();
+  s.position = live ? 0.0 : static_cast<double>(pos_.load()) / sample_rate_;
+  s.duration = (t && !live) ? static_cast<double>(t->frames) / sample_rate_ : 0.0;
+  s.live = live;
+  s.live_fill_ms = 1000.0 * static_cast<double>(live_w_.load() - live_r_.load()) / sample_rate_;
+  s.live_level = live_level_.load();
+  s.live_underruns = live_underruns_.load();
+  s.live_device = rt_live_ && rt_live_->isStreamOpen();
   s.sample_rate = sample_rate_;
   s.buffer_frames = buffer_frames_;
   s.stream_latency = open_ ? static_cast<uint32_t>(std::max<long>(0, rt_->getStreamLatency())) : 0;
@@ -250,9 +268,13 @@ EngineStatus Engine::status() const {
 int Engine::process(float* out, const float* in, unsigned int frames) {
   std::fill(out, out + frames * 2, 0.f);
 
+  // Live source replaces the backing track while it is on.
+  if (live_on_.load(std::memory_order_acquire)) {
+    mix_live(out, frames, playing_.load(std::memory_order_relaxed) ? gain_.load(std::memory_order_relaxed) : 0.f);
+  }
   // Backing track
   Track* t = track_.load(std::memory_order_acquire);
-  if (t && playing_.load(std::memory_order_relaxed)) {
+  if (t && playing_.load(std::memory_order_relaxed) && !live_on_.load(std::memory_order_relaxed)) {
     int64_t pos = pos_.load(std::memory_order_relaxed);
     const float g = gain_.load(std::memory_order_relaxed);
     const int64_t n = std::min<int64_t>(frames, t->frames - pos);
@@ -307,6 +329,173 @@ int Engine::process(float* out, const float* in, unsigned int frames) {
 
   clock_ += frames;
   return 0;
+}
+
+// ---------- live source ----------
+
+namespace {
+// ~100 ms of buffering absorbs network jitter and the clock difference between the
+// sender and the audio interface without being noticeable for a song with no lyrics sync.
+int64_t live_target(uint32_t rate) { return rate / 10; }
+}  // namespace
+
+void Engine::set_live(bool on) {
+  if (on && !live_on_.load()) {
+    // Everything before this point is stale; the producer does not write while off.
+    live_start_.store(live_w_.load());
+    live_reset_.store(true);
+    rs_phase_ = 0.0;
+    rs_prev_[0] = rs_prev_[1] = 0.f;
+    rs_rate_ = 0;
+  }
+  live_on_.store(on);
+  if (!on) live_level_.store(0.f);
+}
+
+void Engine::push_live(rust::Slice<const float> data, uint32_t channels, uint32_t rate) {
+  if (channels == 0 || rate == 0) return;
+  push_frames(data.data(), data.size() / channels, channels, rate);
+}
+
+void Engine::push_frames(const float* data, size_t frames, uint32_t channels, uint32_t rate) {
+  if (!live_on_.load(std::memory_order_relaxed) || frames == 0) return;
+  if (rate != rs_rate_) {
+    rs_rate_ = rate;
+    rs_phase_ = 0.0;
+  }
+  const int64_t r = live_r_.load(std::memory_order_acquire);
+  int64_t w = live_w_.load(std::memory_order_relaxed);
+  // Drift correction: nudge the resampling ratio (at most ±0.5 %, inaudible) so that
+  // the buffer settles around the target instead of slowly over- or under-running.
+  const double target = static_cast<double>(live_target(sample_rate_));
+  const double err = std::clamp((static_cast<double>(w - r) - target) / target, -1.0, 1.0);
+  const double step = static_cast<double>(rate) / sample_rate_ * (1.0 + 0.005 * err);
+  float peak = 0.f;
+  for (size_t i = 0; i < frames; ++i) {
+    const float l = data[i * channels];
+    const float rr = channels > 1 ? data[i * channels + 1] : l;
+    peak = std::max(peak, std::max(std::fabs(l), std::fabs(rr)));
+    while (rs_phase_ < 1.0) {
+      if (w - r >= kLiveCap) break;  // full (nobody is reading): drop
+      const float f = static_cast<float>(rs_phase_);
+      const size_t idx = static_cast<size_t>(w % kLiveCap) * 2;
+      live_buf_[idx] = rs_prev_[0] + (l - rs_prev_[0]) * f;
+      live_buf_[idx + 1] = rs_prev_[1] + (rr - rs_prev_[1]) * f;
+      ++w;
+      rs_phase_ += step;
+    }
+    rs_phase_ = std::max(0.0, rs_phase_ - 1.0);
+    rs_prev_[0] = l;
+    rs_prev_[1] = rr;
+  }
+  live_w_.store(w, std::memory_order_release);
+  const float prev = live_level_.load(std::memory_order_relaxed);
+  live_level_.store(std::max(peak, prev * 0.9f), std::memory_order_relaxed);
+}
+
+void Engine::mix_live(float* out, unsigned int frames, float gain) {
+  const int64_t target = live_target(sample_rate_);
+  const int64_t w = live_w_.load(std::memory_order_acquire);
+  int64_t r = live_r_.load(std::memory_order_relaxed);
+  if (live_reset_.exchange(false, std::memory_order_acq_rel)) {
+    r = std::max(r, live_start_.load(std::memory_order_acquire));
+    live_primed_ = false;
+  }
+  // Too much buffered (the device was closed for a while, or a burst arrived): catch up.
+  if (w - r > target * 3) r = w - target;
+  int64_t avail = w - r;
+  if (!live_primed_) {
+    if (avail < target / 2) {
+      live_r_.store(r, std::memory_order_release);
+      return;
+    }
+    live_primed_ = true;
+  }
+  const int64_t n = std::min<int64_t>(frames, avail);
+  for (int64_t i = 0; i < n; ++i) {
+    const size_t idx = static_cast<size_t>((r + i) % kLiveCap) * 2;
+    out[i * 2] += live_buf_[idx] * gain;
+    out[i * 2 + 1] += live_buf_[idx + 1] * gain;
+  }
+  r += n;
+  if (n < static_cast<int64_t>(frames)) {
+    // Ran dry: wait until enough has arrived again instead of crackling.
+    live_primed_ = false;
+    live_underruns_.fetch_add(1, std::memory_order_relaxed);
+  }
+  live_r_.store(r, std::memory_order_release);
+}
+
+int Engine::process_live_input(const float* in, unsigned int frames) {
+  if (in) push_frames(in, frames, live_dev_channels_, live_dev_rate_);
+  return 0;
+}
+
+rust::String Engine::open_live_device(uint32_t device_id, uint32_t first_channel) {
+  close_live_device();
+  // On Windows this is WASAPI even when the main stream uses ASIO later: opening an
+  // input on an output-only device gives WASAPI loopback (what Windows plays there).
+  rt_live_ = std::make_unique<RtAudio>();
+  rt_live_->showWarnings(false);
+  RtAudio::DeviceInfo d = rt_live_->getDeviceInfo(device_id);
+  if (d.name.empty()) return rust::String("找不到這個外部音源裝置");
+#if defined(__WINDOWS_WASAPI__)
+  const bool loopback = d.inputChannels == 0 && d.outputChannels >= 2;
+  if (loopback && open_ && rt_->getDeviceInfo(device_id).name == d.name)
+    return rust::String("這是 Kara 自己出聲的裝置，錄它會錄到自己的聲音。請選另一個裝置（例如 VB-Cable）。");
+  const uint32_t avail = loopback ? d.outputChannels : d.inputChannels;
+#else
+  const uint32_t avail = d.inputChannels;
+#endif
+  if (avail == 0) return rust::String("這個裝置沒有輸入");
+  if (first_channel >= avail) first_channel = 0;
+  RtAudio::StreamParameters in_p;
+  in_p.deviceId = device_id;
+  in_p.nChannels = std::min<uint32_t>(2, avail - first_channel);
+  in_p.firstChannel = first_channel;
+  RtAudio::StreamOptions opts;
+  opts.streamName = "Kara 外部音源";
+  unsigned int frames = 512;
+  // Prefer the engine rate (no resampling); fall back to the device's own rate.
+  uint32_t rate = sample_rate_;
+  RtAudioErrorType err = rt_live_->openStream(nullptr, &in_p, RTAUDIO_FLOAT32, rate, &frames, &rt_live_callback, this, &opts);
+  if (err != RTAUDIO_NO_ERROR && d.preferredSampleRate && d.preferredSampleRate != rate) {
+    rate = d.preferredSampleRate;
+    frames = 512;
+    err = rt_live_->openStream(nullptr, &in_p, RTAUDIO_FLOAT32, rate, &frames, &rt_live_callback, this, &opts);
+  }
+  if (err != RTAUDIO_NO_ERROR) {
+    std::string msg = "外部音源開啟失敗：" + rt_live_->getErrorText();
+    rt_live_.reset();
+    return rust::String(msg);
+  }
+  live_dev_channels_ = in_p.nChannels;
+  live_dev_rate_ = rate;
+  if (rt_live_->startStream() != RTAUDIO_NO_ERROR) {
+    std::string msg = "外部音源啟動失敗：" + rt_live_->getErrorText();
+    rt_live_->closeStream();
+    rt_live_.reset();
+    return rust::String(msg);
+  }
+  return rust::String();
+}
+
+void Engine::close_live_device() {
+  if (!rt_live_) return;
+  if (rt_live_->isStreamOpen()) {
+    if (rt_live_->isStreamRunning()) rt_live_->stopStream();
+    rt_live_->closeStream();
+  }
+  rt_live_.reset();
+}
+
+rust::Vec<float> Engine::render_offline(uint32_t frames) {
+  std::vector<float> buf(static_cast<size_t>(frames) * 2);
+  process(buf.data(), nullptr, frames);
+  rust::Vec<float> out;
+  out.reserve(buf.size());
+  for (float v : buf) out.push_back(v);
+  return out;
 }
 
 std::unique_ptr<Engine> new_engine() { return std::make_unique<Engine>(); }

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use crate::separate::BACKING_SUFFIX;
 use crate::media::{has_ext, AUDIO_EXT, IMAGE_EXT, LIST_EXT, VIDEO_EXT};
 
 #[derive(Clone, Debug)]
@@ -47,6 +48,8 @@ pub struct SongPub {
     pub instrumental: bool,
     pub pitch: bool,
     pub fav: bool,
+    /// A "temporary song" that plays a live source (AirPlay / Bluetooth / line-in).
+    pub live: bool,
 }
 
 impl Song {
@@ -68,6 +71,7 @@ impl Song {
             instrumental: self.instrumental,
             pitch: self.pitch,
             fav,
+            live: false,
         }
     }
 
@@ -103,7 +107,7 @@ pub fn scan(dir: &Path) -> Vec<Song> {
             name.as_ref().map(|n| folder.join(n)).filter(|p| p.is_file())
         };
         let main = resolve(&us.audio);
-        let backing = resolve(&us.instrumental);
+        let backing = resolve(&us.instrumental).or_else(|| main.as_deref().and_then(paired_backing));
         let Some(play) = backing.clone().or(main.clone()) else { continue };
         for p in [&main, &backing].into_iter().flatten() {
             used.insert(p.clone());
@@ -131,9 +135,10 @@ pub fn scan(dir: &Path) -> Vec<Song> {
 
     // 2. Plain audio files with an optional same-name .lrc / cover / video
     for f in files.iter().filter(|f| has_ext(f, LIST_EXT)) {
-        if used.contains(f) {
+        if used.contains(f) || is_paired_backing(f) {
             continue;
         }
+        let backing = paired_backing(f);
         let st = stem(f);
         let folder = f.parent().unwrap_or(dir);
         let lrc = f.with_extension("lrc");
@@ -155,8 +160,8 @@ pub fn scan(dir: &Path) -> Vec<Song> {
             id: format!("f{:015x}", fnv(&f.to_string_lossy()) >> 4),
             title,
             artist,
-            instrumental: looks_instrumental(f),
-            audio: Some(f.clone()),
+            instrumental: backing.is_some() || looks_instrumental(f),
+            audio: Some(backing.unwrap_or_else(|| f.clone())),
             demo: None,
             lyrics: lrc.map(Lyrics::Lrc).unwrap_or(Lyrics::None),
             cover: folder_image(folder, Some(&st)),
@@ -167,6 +172,21 @@ pub fn scan(dir: &Path) -> Vec<Song> {
         });
     }
     songs
+}
+
+/// `<name> (伴奏).<ext>` next to `<name>.<ext>`: the AI backing track of that song.
+pub fn paired_backing(audio: &Path) -> Option<PathBuf> {
+    let st = stem(audio);
+    LIST_EXT
+        .iter()
+        .map(|e| audio.with_file_name(format!("{st}{BACKING_SUFFIX}.{e}")))
+        .find(|p| p.is_file())
+}
+
+fn is_paired_backing(f: &Path) -> bool {
+    let st = stem(f);
+    let Some(orig) = st.strip_suffix(BACKING_SUFFIX) else { return false };
+    AUDIO_EXT.iter().any(|e| f.with_file_name(format!("{orig}.{e}")).is_file())
 }
 
 fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
@@ -478,6 +498,26 @@ mod tests {
 
     const US: &str = "#TITLE:測試歌\n#ARTIST:某人\n#MP3:song.mp3\n#BPM:300\n#GAP:1000\n\
 : 0 4 0 你\n: 4 4 2 好\n: 8 4 2 ~\n- 14\n* 16 4 5 世\nF 20 4 0 界\nE\n";
+
+    #[test]
+    fn backing_track_pairs_with_original() {
+        let dir = std::env::temp_dir().join(format!("kara-pair-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("歌手 - 歌名.mp3"), b"x").unwrap();
+        std::fs::write(dir.join("歌手 - 歌名 (伴奏).wav"), b"x").unwrap();
+        std::fs::write(dir.join("另一首.mp3"), b"x").unwrap();
+        let songs = scan(&dir);
+        assert_eq!(songs.len(), 2, "{songs:?}");
+        let s = songs.iter().find(|s| s.title == "歌名").unwrap();
+        assert!(s.instrumental);
+        assert!(s.audio.as_ref().unwrap().ends_with("歌手 - 歌名 (伴奏).wav"));
+        // The id comes from the original file, so it stays the same after vocal removal.
+        let before = format!("f{:015x}", fnv(&dir.join("歌手 - 歌名.mp3").to_string_lossy()) >> 4);
+        assert_eq!(s.id, before);
+        assert!(!songs.iter().find(|s| s.title == "另一首").unwrap().instrumental);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn ultrastar_parse() {

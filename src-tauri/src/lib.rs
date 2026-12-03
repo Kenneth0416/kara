@@ -1,7 +1,9 @@
+mod airplay;
 mod core;
 mod engine;
 mod library;
 mod media;
+mod separate;
 mod server;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -316,10 +318,17 @@ pub fn run() {
                 tv_status: Mutex::new(json!({"mode": "none", "monitors": 0})),
                 tv_placed: Mutex::new(None),
             });
+            airplay::spawn(core.clone());
+            separate::spawn(core.clone());
             start_ticker(app.handle().clone(), core, tx);
             start_monitor_watch(app.handle().clone());
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Kara");
+        .build(tauri::generate_context!())
+        .expect("error while running Kara")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                airplay::shutdown();
+            }
+        });
 }
