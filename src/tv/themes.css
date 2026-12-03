@@ -148,6 +148,11 @@
   & #osd-next { background: rgba(255,255,255,.14); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
 }
 
+:root[data-theme="glass"][data-lite] {
+  & .blob { filter: blur(60px); animation: none; }
+  & #osd-next { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(20,26,30,.8); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   #bg::after, .blob { animation: none !important; }
 }

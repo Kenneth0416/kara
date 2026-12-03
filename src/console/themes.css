@@ -83,6 +83,7 @@
   & .tile.qr { box-shadow: inset 0 0 0 3px #151515; }
   & .tile h3 { font-family: "Noto Sans TC", "PingFang TC", sans-serif; font-weight: 900; }
   & .hero::before { content: ""; position: absolute; z-index: 1; width: 240px; height: 240px; border-radius: 50%; background: var(--yellow); right: -60px; top: -60px; mix-blend-mode: multiply; }
+  & .hero:has(> .art:not([data-pal]))::before { mix-blend-mode: normal; width: 150px; height: 150px; right: -50px; top: -50px; }
   & .hero h1 { font-family: "Noto Sans TC", "PingFang TC", sans-serif; }
   & .btn-soft { background: transparent; box-shadow: inset 0 0 0 2px #fff; }
   & .section-h h2 { font-family: "Noto Sans TC", "PingFang TC", sans-serif; font-weight: 900; }
@@ -193,7 +194,7 @@
   & .col, & .row2 { gap: 0; }
   & .hero, & .tile { border-right: 1px solid rgba(28,28,26,.5); border-bottom: 1px solid rgba(28,28,26,.5); }
   & .hero { color: #1c1c1a; }
-  & .hero .art { filter: grayscale(.85) contrast(1.1); opacity: .55; }
+  & .hero .art { filter: grayscale(.5) contrast(1.05); opacity: .7; }
   & .hero .tag { background: transparent; color: var(--seal); box-shadow: inset 0 0 0 1.5px var(--seal); border-radius: 2px; }
   & .hero .sub { color: var(--muted); }
   & .hero h1 { font-size: 44px; letter-spacing: .06em; }
@@ -223,7 +224,7 @@
   & .bar i::after { content: ""; position: absolute; right: -6px; top: -4px; width: 12px; height: 12px; border-radius: 50%; background: var(--seal); }
   & .vu { height: 2px; }
   & .toast { background: #1c1c1a; color: #f6f1e7; }
-  & .art { filter: saturate(.4); }
+  & .art { filter: saturate(.7); }
   & .art[data-pal] { filter: none; background-image: radial-gradient(90% 80% at 35% 40%, var(--a), #c9c8c1 85%); }
   & .art[data-pal] .glyph { font-weight: 700; color: #f3f2ec; text-shadow: none; }
   & .art[data-pal="0"], & .art[data-pal="4"] { --a: #2a2a27; }
@@ -453,4 +454,12 @@
 :root[data-theme="glass"][data-lite] {
   & .tile, & .queue, & .card, & .pill, & .search, & .nav button, & .empty, & .player, & .drawer { -webkit-backdrop-filter: none; backdrop-filter: none; }
   --surface: rgba(255,255,255,.1); --player-bg: rgba(30,36,40,.85);
+}
+
+/* Light themes: a hairline edge so white or pale album covers don't melt into the page. */
+:root:is([data-theme="bauhaus"], [data-theme="ink"], [data-theme="hifi"], [data-theme="citypop"], [data-theme="riso"]) .art:not([data-pal]) {
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,.16);
+}
+:root:is([data-theme="bauhaus"], [data-theme="ink"], [data-theme="hifi"], [data-theme="citypop"], [data-theme="riso"]) .hero .art {
+  box-shadow: none;
 }
