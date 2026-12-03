@@ -12,18 +12,22 @@ applyCachedTheme();
 
 interface SongPub {
   id: string; title: string; artist: string; demo: boolean; lyrics: boolean; format: string;
-  cover: boolean; video: boolean; instrumental: boolean; pitch: boolean; fav: boolean;
+  cover: boolean; video: boolean; instrumental: boolean; pitch: boolean; fav: boolean; live?: boolean;
 }
+interface Airplay { enabled: boolean; running: boolean; error: string; name: string; title: string; artist: string; waiting: boolean }
+interface Job { id: number; song_id: string; title: string; status: "queued" | "running" | "done" | "failed"; progress: number; error: string }
 interface Item { qid: number; singer: string; from: string; song: SongPub | null }
 interface State {
   now: Item | null; queue: Item[]; playing: boolean; loading: boolean; load_error: string; gain: number;
   phones: number; library_size: number; favorites: number; music_dir: string | null; audio_open: boolean;
-  theme: string;
+  theme: string; live: string | null; airplay: Airplay; live_device: string | null; live_channel: number;
+  jobs: Job[]; separator: string | null; upload_ok: boolean;
 }
 interface Status {
   open: boolean; playing: boolean; position: number; duration: number; sample_rate: number;
   buffer_frames: number; stream_latency: number; in_channels: number; level1: number; level2: number;
   latency_state: number; latency_ms: number; xruns: number;
+  live: boolean; live_fill_ms: number; live_level: number; live_underruns: number; live_device: boolean;
 }
 interface Device { id: number; name: string; inputs: number; outputs: number; default_out: boolean }
 interface PhoneInfo { ok: boolean; url: string; qr_svg: string; error: string; local_base: string; key: string }
@@ -126,7 +130,12 @@ function songCard(s: SongPub): string {
     s.format === "ultrastar" ? '<span class="badge-s lime">歌譜</span>' : s.lyrics ? '<span class="badge-s">歌詞</span>' : "",
     s.video ? '<span class="badge-s">MV</span>' : "",
     s.demo ? '<span class="badge-s">示範</span>' : "",
+    s.instrumental && !s.demo ? '<span class="badge-s">伴奏</span>' : "",
   ].join("");
+  const job = state?.jobs.find((j) => j.song_id === s.id && (j.status === "queued" || j.status === "running"));
+  const sep = s.demo || s.instrumental ? "" : job
+    ? `<span class="sep-btn busy">去人聲 ${job.status === "running" ? Math.round(job.progress * 100) + "%" : "排隊中"}</span>`
+    : `<button class="sep-btn" data-sep="${s.id}" title="用 AI 去掉原唱人聲，做成伴奏">去人聲</button>`;
   return `
   <div class="card">
     <div class="cover" data-play="${s.id}" data-title="${esc(s.title)}">
@@ -134,6 +143,7 @@ function songCard(s: SongPub): string {
       <div class="badges">${badges}</div>
       <button class="heart ${s.fav ? "on" : ""}" data-fav="${s.id}" title="收藏">${ICON.heart}</button>
       <span class="play-dot">${ICON.play}</span>
+      ${sep}
     </div>
     <div class="body">
       <div class="meta"><div class="t">${esc(s.title)}</div><div class="a">${esc(s.artist || "未知歌手")}</div></div>
@@ -260,6 +270,8 @@ async function renderArtists(c: HTMLElement, seq: number) {
 
 $("content").addEventListener("click", (e) => {
   const el = e.target as HTMLElement;
+  const sepBtn = el.closest<HTMLElement>("[data-sep]");
+  if (sepBtn) { send({ cmd: "separate", song_id: sepBtn.dataset.sep }).then(() => toast("開始去人聲，完成後自動換成伴奏")); return; }
   const fav = el.closest<HTMLElement>("[data-fav]");
   if (fav) { send({ cmd: "favorite", song_id: fav.dataset.fav }).then(() => render()); return; }
   const add = el.closest<HTMLElement>("[data-add]");
@@ -342,8 +354,9 @@ function renderState(s: State) {
   $("np-art").outerHTML = art(now?.song, "np-art").replace('class="art np-art"', 'class="art np-art" id="np-art"');
   $("np-title").textContent = now?.song?.title ?? "點一首，開始今天的演唱";
   $("np-sub").textContent = now?.song
-    ? s.loading ? "準備音訊中…" : `${now.song.artist || "未知歌手"} · 演唱：${now.singer}`
+    ? s.loading ? "準備音訊中…" : now.song.live ? `臨時歌曲 · ${now.song.artist} · 按切歌結束` : `${now.song.artist || "未知歌手"} · 演唱：${now.singer}`
     : "你的私人 KTV";
+  renderLive(s, prev);
   $("btn-toggle").innerHTML = s.playing ? ICON.pause : ICON.play;
   const g = $<HTMLInputElement>("gain");
   if (document.activeElement !== g) g.value = String(Math.round(s.gain * 100));
@@ -356,8 +369,77 @@ function renderState(s: State) {
   const changed = !prev || prev.library_size !== s.library_size || prev.music_dir !== s.music_dir || prev.favorites !== s.favorites ||
     prev.now?.qid !== s.now?.qid || prev.queue.length !== s.queue.length;
   // Theme changes alter paddings and borders, so card counts per page can change too.
-  if (changed || themeChanged) render();
+  const jobsKey = (x: State | null) => x?.jobs.map((j) => `${j.id}:${j.status}:${Math.round(j.progress * 20)}`).join() ?? "";
+  if (changed || themeChanged || jobsKey(prev) !== jobsKey(s)) render();
 }
+
+// ---------- songs not in the library ----------
+
+const JOB_TEXT = { queued: "排隊中", running: "處理中", done: "完成，已換成伴奏", failed: "失敗" };
+function renderLive(s: State, prev: State | null) {
+  const ap = s.airplay;
+  const on = $<HTMLInputElement>("airplay-on");
+  if (document.activeElement !== on) on.checked = ap.enabled;
+  $("airplay-info").textContent = !ap.enabled ? "iPhone 的歌可以直接傳到這台電腦。需要先裝 shairport-sync（見 README）。"
+    : ap.running ? `「${ap.name}」已就緒${ap.title ? `，正在收：${ap.title}` : ""}` : ap.error || "啟動中…";
+  $("airplay-info").classList.toggle("error", ap.enabled && !ap.running && !!ap.error);
+  $("btn-live-airplay").toggleAttribute("disabled", !ap.enabled);
+  $("btn-live-device").toggleAttribute("disabled", !s.live_device);
+  const wait = $("btn-airplay-wait");
+  wait.hidden = !ap.waiting || s.live === "airplay";
+  $("airplay-wait-text").textContent = `AirPlay 來歌${ap.title ? `：${ap.title}` : ""} · 插播`;
+  if (ap.waiting && !prev?.airplay.waiting && s.live !== "airplay") toast("有手機在 AirPlay 播歌，按上方按鈕插播");
+  $("sep-info").textContent = s.separator ? `已找到 demucs（${s.separator}）。歌曲封面上按「去人聲」，或從手機上傳。`
+    : "還沒裝 demucs，去人聲會失敗。安裝方法見 README「AI 去人聲」。";
+  $("jobs").innerHTML = s.jobs.slice().reverse().map((j) => `
+    <li><b>${esc(j.title)}</b><span class="${j.status === "failed" ? "warn" : "muted"}">${JOB_TEXT[j.status]}${
+      j.status === "running" ? ` ${Math.round(j.progress * 100)}%` : ""}${j.error ? `：${esc(j.error)}` : ""}</span>${
+      j.status === "running" ? `<div class="prog"><i style="width:${Math.round(j.progress * 100)}%"></i></div>` : ""}</li>`).join("");
+  for (const j of s.jobs) {
+    const before = prev?.jobs.find((p) => p.id === j.id);
+    if (before && before.status !== j.status && j.status === "done") toast(`「${j.title}」伴奏做好了`);
+    if (before && before.status !== j.status && j.status === "failed") toast(`「${j.title}」去人聲失敗`);
+  }
+  if (s.live_device !== prev?.live_device || s.live_channel !== prev?.live_channel) loadLiveDevices();
+}
+
+let liveDevices: Device[] = [];
+async function loadLiveDevices() {
+  liveDevices = await invoke<Device[]>("list_devices");
+  const sel = $<HTMLSelectElement>("live-device");
+  const cur = state?.live_device ?? "";
+  // Windows lists output devices too: capturing one records what Windows plays there.
+  const usable = liveDevices.filter((d) => d.inputs > 0 || (navigator.userAgent.includes("Windows") && d.outputs >= 2));
+  sel.innerHTML = `<option value="">（不使用）</option>` + usable.map((d) =>
+    `<option value="${esc(d.name)}">${esc(d.name)}${d.inputs ? `（入 ${d.inputs}）` : "（錄它的輸出）"}</option>`).join("") +
+    (cur && !usable.some((d) => d.name === cur) ? `<option value="${esc(cur)}">${esc(cur)}（目前沒接上）</option>` : "");
+  sel.value = cur;
+  renderChannels();
+}
+function renderChannels() {
+  const name = $<HTMLSelectElement>("live-device").value;
+  const d = liveDevices.find((x) => x.name === name);
+  const n = d ? Math.max(d.inputs, d.inputs ? 0 : d.outputs) : 0;
+  const ch = $<HTMLSelectElement>("live-channel");
+  const opts = [];
+  for (let i = 0; i < Math.max(1, n); i += 2) opts.push(`<option value="${i}">${n > 1 ? `輸入 ${i + 1}–${Math.min(i + 2, n)}` : "輸入 1"}</option>`);
+  ch.innerHTML = opts.join("");
+  ch.value = String(state?.live_device === name ? state.live_channel : 0);
+  ch.hidden = n <= 2;
+}
+$("live-device").addEventListener("change", () => {
+  renderChannels();
+  send({ cmd: "live_device", name: $<HTMLSelectElement>("live-device").value, channel: 0 });
+});
+$("live-channel").addEventListener("change", () =>
+  send({ cmd: "live_device", name: $<HTMLSelectElement>("live-device").value, channel: +$<HTMLSelectElement>("live-channel").value }));
+$("airplay-on").addEventListener("change", (e) => send({ cmd: "airplay", on: (e.target as HTMLInputElement).checked }));
+function addLive(source: "airplay" | "device") {
+  send({ cmd: "add_live", source, singer: singer(), front: true }).then(() => toast(source === "airplay" ? "已插播 AirPlay" : "已插播外部音源"));
+}
+$("btn-live-airplay").onclick = () => addLive("airplay");
+$("btn-live-device").onclick = () => addLive("device");
+$("btn-airplay-wait").onclick = () => addLive("airplay");
 
 $("btn-toggle").onclick = () => send({ cmd: "toggle" });
 $("btn-skip").onclick = () => send({ cmd: "skip" });
@@ -375,7 +457,7 @@ const meter = (v: number) => `${Math.max(0, Math.min(100, ((20 * Math.log10(Math
 function renderStatus(st: Status) {
   duration = st.duration;
   $("t-pos").textContent = fmt(st.position);
-  $("t-dur").textContent = fmt(st.duration);
+  $("t-dur").textContent = st.live ? "直播" : fmt(st.duration);
   $("seek-fill").style.width = st.duration ? `${(st.position / st.duration) * 100}%` : "0";
   for (const [id, v] of [["m1", st.level1], ["m2", st.level2], ["dm1", st.level1], ["dm2", st.level2]] as const)
     $(id).style.width = meter(v);
@@ -388,6 +470,7 @@ function renderStatus(st: Status) {
     $("audio-label").textContent = "聲音設定";
     $("audio-info").textContent = "未開啟（無聲模式）";
   }
+  $("live-info").textContent = st.live ? `外部音源緩衝 ${Math.round(st.live_fill_ms)} ms · 斷音 ${st.live_underruns} 次` : "";
   $("latency").textContent =
     st.latency_state === 3 ? `來回延遲 ${st.latency_ms.toFixed(1)} ms` : LAT[st.latency_state] || "把麥克風靠近喇叭再按";
 }

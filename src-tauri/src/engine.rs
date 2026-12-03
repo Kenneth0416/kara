@@ -1,5 +1,6 @@
 //! cxx bridge to the C++ audio engine (engine/src/engine.cpp).
 
+#[allow(dead_code)] // render_offline is for tests
 #[cxx::bridge(namespace = "kara")]
 pub mod ffi {
     #[derive(Debug, Clone, Serialize)]
@@ -28,6 +29,12 @@ pub mod ffi {
         latency_state: i32,
         latency_ms: f64,
         xruns: u32,
+        /// A live source (AirPlay, Bluetooth, line-in) is playing instead of a file.
+        live: bool,
+        live_fill_ms: f64,
+        live_level: f32,
+        live_underruns: u32,
+        live_device: bool,
     }
 
     unsafe extern "C++" {
@@ -45,6 +52,11 @@ pub mod ffi {
         fn set_music_gain(self: Pin<&mut Engine>, gain: f32);
         fn start_latency_test(self: Pin<&mut Engine>);
         fn status(self: &Engine) -> EngineStatus;
+        fn set_live(self: Pin<&mut Engine>, on: bool);
+        fn push_live(self: Pin<&mut Engine>, data: &[f32], channels: u32, rate: u32);
+        fn open_live_device(self: Pin<&mut Engine>, device_id: u32, first_channel: u32) -> String;
+        fn close_live_device(self: Pin<&mut Engine>);
+        fn render_offline(self: Pin<&mut Engine>, frames: u32) -> Vec<f32>;
     }
 }
 

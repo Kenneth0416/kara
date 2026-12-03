@@ -12,7 +12,7 @@ import "./themes.css";
 
 applyCachedTheme();
 
-interface SongPub { id: string; title: string; artist: string; video: boolean }
+interface SongPub { id: string; title: string; artist: string; video: boolean; live?: boolean }
 interface Item { qid: number; singer: string; song: SongPub | null }
 interface State { now: Item | null; queue: Item[]; playing: boolean; loading: boolean; video_gap: number; theme?: string }
 interface Playback { status: { position: number; duration: number; playing: boolean } }
@@ -50,6 +50,12 @@ async function onSongChange() {
 }
 
 function look() {
+  const now = state.now;
+  if (now?.song && now.qid === currentQid) {
+    // A temporary song (AirPlay) learns its title after it starts.
+    $("osd-title").querySelector(".t")!.textContent = now.song.title;
+    $("osd-title").querySelector(".a")!.textContent = now.song.artist;
+  }
   applyTheme(state.theme);
   setAmbient(state.now?.song ? artSlot(state.now.song.id) : null);
 }
@@ -98,7 +104,9 @@ function frame() {
   syncVideo(t);
 
   const first = view.firstLineAt;
-  $("osd-title").hidden = !(has && t < Math.min(first != null ? first - 1.5 : 6, 8));
+  // A temporary song has no lyrics: keep its title up for a while, longer than a normal intro.
+  const live = !!state.now?.song?.live;
+  $("osd-title").hidden = !(has && t < (live ? 12 : Math.min(first != null ? first - 1.5 : 6, 8)));
   const intro = $("intro");
   const toFirst = first != null ? first - t : -1;
   if (has && toFirst > 0.3) {

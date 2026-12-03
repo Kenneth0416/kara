@@ -5,13 +5,14 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::engine::ffi::{self, EngineStatus};
 use crate::library::{self, Song, SongPub};
+use crate::separate::{Job, JobStatus};
 
 pub type Shared = Arc<Mutex<Core>>;
 
@@ -21,6 +22,31 @@ pub struct QueueItem {
     pub song_id: String,
     pub singer: String,
     pub from: String,
+    /// Display title for a live item (empty = use what the source reports).
+    pub title: String,
+}
+
+/// Queue ids for "temporary songs" that play a live source instead of a file.
+pub const LIVE_AIRPLAY: &str = "live:airplay";
+pub const LIVE_DEVICE: &str = "live:device";
+
+pub fn is_live(song_id: &str) -> bool {
+    song_id == LIVE_AIRPLAY || song_id == LIVE_DEVICE
+}
+
+/// AirPlay receiver (shairport-sync) as seen by the UI.
+#[derive(Default, Clone, Serialize)]
+pub struct AirplayInfo {
+    pub enabled: bool,
+    pub running: bool,
+    pub error: String,
+    pub name: String,
+    pub title: String,
+    pub artist: String,
+    /// A phone is sending audio but a normal song is playing.
+    pub waiting: bool,
+    #[serde(skip)]
+    pub last_audio: Option<Instant>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -44,6 +70,26 @@ pub enum Cmd {
     Favorite { song_id: String },
     /// Switch the look of the console, TV and phones together.
     Theme { name: String },
+    /// Queue a "temporary song": a live source (`airplay` or `device`) instead of a file.
+    AddLive {
+        source: String,
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        singer: String,
+        #[serde(default)]
+        front: bool,
+    },
+    /// Make a backing track with AI vocal removal (HTDemucs) for a library song.
+    Separate { song_id: String },
+    /// Turn the built-in AirPlay receiver on or off.
+    Airplay { on: bool },
+    /// Which audio input to use for the "external source" (Bluetooth / line-in / loopback).
+    LiveDevice {
+        name: String,
+        #[serde(default)]
+        channel: u32,
+    },
 }
 
 /// Visual themes the console, TV and phone pages know how to draw.
@@ -67,6 +113,12 @@ struct UserData {
     music_dir: Option<PathBuf>,
     #[serde(default)]
     theme: String,
+    #[serde(default)]
+    airplay: bool,
+    #[serde(default)]
+    live_device: Option<String>,
+    #[serde(default)]
+    live_channel: u32,
 }
 
 /// A song whose audio still has to be decoded off the lock.
@@ -103,6 +155,15 @@ pub struct Core {
     pending: Option<PendingLoad>,
     /// qid of the song whose audio is wanted right now (0 = none); decoders poll it.
     loading_qid: Arc<AtomicU64>,
+    /// Live source currently routed into the engine ("airplay" / "device").
+    pub live_source: Option<&'static str>,
+    pub airplay: AirplayInfo,
+    pub live_device: Option<String>,
+    pub live_channel: u32,
+    pub jobs: Vec<Job>,
+    next_job: u64,
+    /// Path of the demucs command, if one was found.
+    pub demucs: Option<PathBuf>,
     // Software clock, used when no audio device is open so the TV and phones still work.
     vbase: f64,
     vstart: Option<Instant>,
@@ -140,6 +201,13 @@ impl Core {
             data_file,
             pending: None,
             loading_qid: Arc::new(AtomicU64::new(0)),
+            live_source: None,
+            airplay: AirplayInfo { enabled: user.airplay, name: crate::airplay::NAME.into(), ..Default::default() },
+            live_device: user.live_device,
+            live_channel: user.live_channel,
+            jobs: Vec::new(),
+            next_job: 1,
+            demucs: None,
             vbase: 0.0,
             vstart: None,
         };
@@ -162,6 +230,9 @@ impl Core {
             recent: self.recent.clone(),
             music_dir: self.music_dir.clone(),
             theme: self.theme.clone(),
+            airplay: self.airplay.enabled,
+            live_device: self.live_device.clone(),
+            live_channel: self.live_channel,
         };
         if let Ok(b) = serde_json::to_vec_pretty(&u) {
             let _ = std::fs::write(f, b);
@@ -248,20 +319,46 @@ impl Core {
                     return Err("找不到這首歌".into());
                 }
                 let singer = singer.trim().chars().take(16).collect::<String>();
-                let item = QueueItem {
-                    qid: self.next_qid,
-                    song_id,
-                    singer: if singer.is_empty() { "無名歌手".into() } else { singer },
-                    from: from.to_string(),
+                self.enqueue(song_id, String::new(), &singer, from, front);
+            }
+            Cmd::AddLive { source, title, singer, front } => {
+                let id = match source.as_str() {
+                    "airplay" => {
+                        if !self.airplay.enabled {
+                            return Err("AirPlay 接收還沒開，請在點歌台「聲音設定 → 歌庫沒有的歌」打開".into());
+                        }
+                        LIVE_AIRPLAY
+                    }
+                    "device" => {
+                        if self.live_device.is_none() {
+                            return Err("還沒選外部音源裝置，請在點歌台「聲音設定 → 歌庫沒有的歌」選一個".into());
+                        }
+                        LIVE_DEVICE
+                    }
+                    _ => return Err("沒有這種外部音源".into()),
                 };
-                self.next_qid += 1;
-                if front {
-                    self.queue.insert(0, item);
-                } else {
-                    self.queue.push(item);
+                let title = title.trim().chars().take(40).collect::<String>();
+                self.enqueue(id.to_string(), title, &singer, from, front);
+            }
+            Cmd::Separate { song_id } => self.queue_separation(&song_id)?,
+            Cmd::Airplay { on } => {
+                self.airplay.enabled = on;
+                if !on {
+                    self.airplay.waiting = false;
+                    if self.live_source == Some("airplay") {
+                        self.advance();
+                    }
                 }
-                if self.now.is_none() {
-                    self.advance();
+                self.save_user();
+            }
+            Cmd::LiveDevice { name, channel } => {
+                let name = name.trim().to_string();
+                self.live_device = (!name.is_empty()).then_some(name);
+                self.live_channel = channel;
+                self.save_user();
+                // Re-open right away if a device song is playing.
+                if self.live_source == Some("device") {
+                    self.start_live("device");
                 }
             }
             Cmd::Remove { qid } => self.queue.retain(|q| q.qid != qid),
@@ -286,7 +383,7 @@ impl Core {
                 }
             }
             Cmd::Restart => {
-                if self.now.is_some() && !self.loading {
+                if self.now.is_some() && !self.loading && self.live_source.is_none() {
                     self.seek(0.0);
                     self.set_playing(true);
                 }
@@ -296,7 +393,7 @@ impl Core {
                 self.engine.pin_mut().set_music_gain(self.gain);
             }
             Cmd::Seek { seconds } => {
-                if !self.loading {
+                if !self.loading && self.live_source.is_none() {
                     self.seek(seconds)
                 }
             }
@@ -323,9 +420,175 @@ impl Core {
         Ok(())
     }
 
+    fn enqueue(&mut self, song_id: String, title: String, singer: &str, from: &str, front: bool) {
+        let singer = singer.trim().chars().take(16).collect::<String>();
+        let item = QueueItem {
+            qid: self.next_qid,
+            song_id,
+            singer: if singer.is_empty() { "無名歌手".into() } else { singer },
+            from: from.to_string(),
+            title,
+        };
+        self.next_qid += 1;
+        if front {
+            self.queue.insert(0, item);
+        } else {
+            self.queue.push(item);
+        }
+        if self.now.is_none() {
+            self.advance();
+        }
+    }
+
+    // ---------- live sources ----------
+
+    fn start_live(&mut self, source: &'static str) {
+        self.engine.pin_mut().close_live_device();
+        self.engine.pin_mut().set_live(true);
+        self.live_source = Some(source);
+        if source == "device" {
+            let name = self.live_device.clone().unwrap_or_default();
+            let dev = self.engine.pin_mut().list_devices().into_iter().find(|d| d.name == name);
+            let err = match dev {
+                Some(d) => self.engine.pin_mut().open_live_device(d.id, self.live_channel).to_string(),
+                None => format!("找不到外部音源裝置「{name}」，請確認已接上"),
+            };
+            if !err.is_empty() {
+                self.load_error = err;
+            }
+        }
+    }
+
+    fn stop_live(&mut self) {
+        if self.live_source.take().is_some() {
+            self.engine.pin_mut().close_live_device();
+            self.engine.pin_mut().set_live(false);
+        }
+    }
+
+    /// PCM from the AirPlay receiver (interleaved stereo at `rate`).
+    pub fn airplay_audio(&mut self, pcm: &[f32], rate: u32) {
+        self.airplay.last_audio = Some(Instant::now());
+        if self.live_source == Some("airplay") {
+            self.engine.pin_mut().push_live(pcm, 2, rate);
+            return;
+        }
+        // Nothing going on: a phone that starts AirPlay just plays.
+        if self.now.is_none() && self.queue.is_empty() && self.airplay.enabled {
+            self.enqueue(LIVE_AIRPLAY.into(), String::new(), "AirPlay", "airplay", false);
+            self.touch();
+        }
+    }
+
+    pub fn airplay_meta(&mut self, title: Option<String>, artist: Option<String>) {
+        if let Some(t) = title {
+            self.airplay.title = t;
+        }
+        if let Some(a) = artist {
+            self.airplay.artist = a;
+        }
+        self.touch();
+    }
+
+    /// The phone stopped AirPlay: end the temporary song.
+    pub fn airplay_ended(&mut self) {
+        self.airplay.title.clear();
+        self.airplay.artist.clear();
+        self.airplay.last_audio = None;
+        if self.live_source == Some("airplay") {
+            self.advance();
+        }
+        self.touch();
+    }
+
+    pub fn set_airplay_running(&mut self, running: bool, error: String) {
+        if self.airplay.running != running || self.airplay.error != error {
+            self.airplay.running = running;
+            self.airplay.error = error;
+            self.touch();
+        }
+    }
+
+    // ---------- vocal removal jobs ----------
+
+    fn queue_separation(&mut self, song_id: &str) -> Result<(), String> {
+        let song = self.song(song_id).ok_or("找不到這首歌")?;
+        if song.demo.is_some() || song.audio.is_none() {
+            return Err("示範歌曲不用去人聲".into());
+        }
+        if song.instrumental {
+            return Err("這首已經是伴奏了".into());
+        }
+        if self.jobs.iter().any(|j| j.song_id == song_id && matches!(j.status, JobStatus::Queued | JobStatus::Running)) {
+            return Err("這首正在去人聲".into());
+        }
+        let job = Job {
+            id: self.next_job,
+            song_id: song_id.to_string(),
+            title: song.title.clone(),
+            audio: song.audio.clone().unwrap_or_default(),
+            status: JobStatus::Queued,
+            progress: 0.0,
+            error: String::new(),
+        };
+        self.next_job += 1;
+        self.jobs.push(job);
+        // Keep the list short: finished jobs older than the last 10 go away.
+        while self.jobs.len() > 10 {
+            match self.jobs.iter().position(|j| matches!(j.status, JobStatus::Done | JobStatus::Failed)) {
+                Some(i) => {
+                    self.jobs.remove(i);
+                }
+                None => break,
+            }
+        }
+        Ok(())
+    }
+
+    /// Next queued job, marked as running.
+    pub fn take_job(&mut self) -> Option<Job> {
+        let j = self.jobs.iter_mut().find(|j| j.status == JobStatus::Queued)?;
+        j.status = JobStatus::Running;
+        let j = j.clone();
+        self.touch();
+        Some(j)
+    }
+
+    pub fn job_progress(&mut self, id: u64, progress: f32) {
+        if let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) {
+            if (j.progress - progress).abs() >= 0.01 {
+                j.progress = progress;
+                self.touch();
+            }
+        }
+    }
+
+    pub fn job_done(&mut self, id: u64, result: Result<(), String>) {
+        if let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) {
+            match result {
+                Ok(()) => {
+                    j.status = JobStatus::Done;
+                    j.progress = 1.0;
+                }
+                Err(e) => {
+                    j.status = JobStatus::Failed;
+                    j.error = e;
+                }
+            }
+        }
+        self.rescan();
+    }
+
+    /// Scan the music folder again (after an upload or a new backing track).
+    pub fn rescan(&mut self) {
+        let dir = self.music_dir.clone();
+        let _ = self.set_music_dir(dir);
+    }
+
     /// Start the next queued song, or stop if the queue is empty.
     pub fn advance(&mut self) {
         self.set_playing(false);
+        self.stop_live();
         self.pending = None;
         self.loading_qid.store(0, Ordering::Relaxed);
         self.loading = false;
@@ -339,7 +602,19 @@ impl Core {
         let item = self.queue.remove(0);
         let song = self.song(&item.song_id).cloned();
         let qid = item.qid;
+        let live = match item.song_id.as_str() {
+            LIVE_AIRPLAY => Some("airplay"),
+            LIVE_DEVICE => Some("device"),
+            _ => None,
+        };
         self.now = Some(item);
+        if let Some(src) = live {
+            self.start_live(src);
+            self.seek(0.0);
+            self.set_playing(true);
+            self.touch();
+            return;
+        }
         if let Some(song) = song {
             self.recent.retain(|r| r != &song.id);
             self.recent.insert(0, song.id.clone());
@@ -421,8 +696,19 @@ impl Core {
     /// Called ~30 times a second. Returns the engine status with the effective position.
     pub fn tick(&mut self) -> EngineStatus {
         let mut st = self.engine.status();
+        let waiting = self.airplay.enabled
+            && self.live_source != Some("airplay")
+            && self.airplay.last_audio.map(|t| t.elapsed() < Duration::from_secs(2)).unwrap_or(false);
+        if waiting != self.airplay.waiting {
+            self.airplay.waiting = waiting;
+            self.touch();
+        }
         if self.loading || self.now.is_none() {
             st.position = 0.0;
+            st.duration = 0.0;
+        } else if self.live_source.is_some() {
+            // A live source has no length: show how long it has been on.
+            st.position = self.vpos();
             st.duration = 0.0;
         } else if !st.open {
             st.position = self.vpos().min(st.duration);
@@ -456,12 +742,16 @@ impl Core {
 
     pub fn state_json(&self) -> Value {
         let item = |q: &QueueItem| {
-            let song = self.song(&q.song_id);
+            let song = if is_live(&q.song_id) {
+                Some(self.live_public(q))
+            } else {
+                self.song(&q.song_id).map(|s| self.public(s))
+            };
             json!({
                 "qid": q.qid,
                 "singer": q.singer,
                 "from": q.from,
-                "song": song.map(|s| self.public(s)),
+                "song": song,
             })
         };
         let now_song = self.now.as_ref().and_then(|n| self.song(&n.song_id));
@@ -481,7 +771,43 @@ impl Core {
             "music_dir": self.music_dir.as_ref().map(|d| d.display().to_string()),
             "audio_open": self.engine.status().open,
             "theme": self.theme,
+            "live": self.live_source,
+            "airplay": self.airplay,
+            "live_device": self.live_device,
+            "live_channel": self.live_channel,
+            "jobs": self.jobs,
+            "separator": self.demucs.as_ref().map(|p| p.display().to_string()),
+            "upload_ok": self.music_dir.as_ref().map(|d| d.is_dir()).unwrap_or(false),
         })
+    }
+
+    /// What the UI shows for a temporary song.
+    fn live_public(&self, q: &QueueItem) -> SongPub {
+        let airplay = q.song_id == LIVE_AIRPLAY;
+        let playing_now = self.now.as_ref().map(|n| n.qid) == Some(q.qid);
+        let (title, artist) = if !q.title.is_empty() {
+            (q.title.clone(), if airplay { "AirPlay".to_string() } else { "外部音源".to_string() })
+        } else if airplay && playing_now && !self.airplay.title.is_empty() {
+            (self.airplay.title.clone(), self.airplay.artist.clone())
+        } else if airplay {
+            ("AirPlay 手機播放".into(), "臨時歌曲".into())
+        } else {
+            ("外部音源".into(), "藍牙／線路輸入".into())
+        };
+        SongPub {
+            id: q.song_id.clone(),
+            title,
+            artist,
+            demo: false,
+            lyrics: false,
+            format: "live",
+            cover: false,
+            video: false,
+            instrumental: false,
+            pitch: false,
+            fav: false,
+            live: true,
+        }
     }
 }
 
@@ -560,6 +886,113 @@ mod tests {
         let p = c.take_pending().unwrap();
         c.apply(Cmd::Skip, "c").unwrap();
         assert!(p.is_stale());
+    }
+
+    fn sine(frames: usize, rate: f32) -> Vec<f32> {
+        (0..frames).flat_map(|i| {
+            let v = (i as f32 * 440.0 * std::f32::consts::TAU / rate).sin() * 0.5;
+            [v, v]
+        }).collect()
+    }
+
+    #[test]
+    fn airplay_starts_a_temporary_song_when_idle() {
+        let mut c = core();
+        c.airplay.enabled = true;
+        c.airplay_audio(&sine(352, 44100.0), 44100);
+        assert_eq!(c.now.as_ref().unwrap().song_id, LIVE_AIRPLAY);
+        assert_eq!(c.live_source, Some("airplay"));
+        let st = c.state_json();
+        assert_eq!(st["now"]["song"]["live"], true);
+        assert_eq!(st["now"]["song"]["title"], "AirPlay 手機播放");
+        // 0.2 s of audio at 44.1 kHz comes out of the engine at 48 kHz with the music gain.
+        c.airplay_audio(&sine(8820, 44100.0), 44100);
+        let out = c.engine.pin_mut().render_offline(1024);
+        let peak = out.iter().fold(0f32, |m, v| m.max(v.abs()));
+        assert!((peak - 0.4).abs() < 0.03, "peak {peak}");
+        // No length: never auto-advances.
+        let t = c.tick();
+        assert_eq!(t.duration, 0.0);
+        assert!(t.live);
+        assert!(c.now.is_some());
+        c.airplay_meta(Some("夜車".into()), Some("某歌手".into()));
+        assert_eq!(c.state_json()["now"]["song"]["title"], "夜車");
+        // Seek / restart do nothing on a live source.
+        c.apply(Cmd::Seek { seconds: 10.0 }, "console").unwrap();
+        c.airplay_ended();
+        assert!(c.now.is_none());
+        assert_eq!(c.live_source, None);
+        assert!(!c.engine.status().live);
+    }
+
+    #[test]
+    fn airplay_waits_while_a_song_plays() {
+        let mut c = core();
+        c.airplay.enabled = true;
+        c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "A".into(), front: false }, "c").unwrap();
+        c.airplay_audio(&sine(352, 44100.0), 44100);
+        c.tick();
+        assert!(c.airplay.waiting);
+        assert_eq!(c.now.as_ref().unwrap().song_id, "demo-0");
+        assert_eq!(c.state_json()["airplay"]["waiting"], true);
+        // Queue it in front, skip: the temporary song plays and the demo stops.
+        c.apply(Cmd::AddLive { source: "airplay".into(), title: "".into(), singer: "B".into(), front: true }, "phone").unwrap();
+        c.apply(Cmd::Skip, "phone").unwrap();
+        assert_eq!(c.live_source, Some("airplay"));
+        c.tick();
+        assert!(!c.airplay.waiting);
+        c.apply(Cmd::Skip, "phone").unwrap();
+        assert_eq!(c.live_source, None);
+    }
+
+    #[test]
+    fn live_needs_a_source() {
+        let mut c = core();
+        assert!(c.apply(Cmd::AddLive { source: "airplay".into(), title: "".into(), singer: "".into(), front: false }, "p").is_err());
+        assert!(c.apply(Cmd::AddLive { source: "device".into(), title: "".into(), singer: "".into(), front: false }, "p").is_err());
+        assert!(c.apply(Cmd::AddLive { source: "x".into(), title: "".into(), singer: "".into(), front: false }, "p").is_err());
+        // A device that is not there: the item still plays (silent) and says why.
+        c.apply(Cmd::LiveDevice { name: "不存在的裝置".into(), channel: 0 }, "console").unwrap();
+        c.apply(Cmd::AddLive { source: "device".into(), title: "手機藍牙".into(), singer: "".into(), front: false }, "p").unwrap();
+        assert_eq!(c.live_source, Some("device"));
+        assert!(c.load_error.contains("不存在的裝置"), "{}", c.load_error);
+        assert_eq!(c.state_json()["now"]["song"]["title"], "手機藍牙");
+    }
+
+    #[test]
+    fn live_buffer_tracks_a_slightly_fast_sender() {
+        let mut c = core();
+        c.airplay.enabled = true;
+        c.apply(Cmd::Airplay { on: true }, "console").unwrap();
+        c.apply(Cmd::AddLive { source: "airplay".into(), title: "".into(), singer: "".into(), front: false }, "p").unwrap();
+        // Sender clock 0.3 % fast: 442.3 frames per 10 ms instead of 441.
+        let chunk = sine(442, 44100.0);
+        for i in 0..1000 {
+            c.airplay_audio(&chunk, 44100);
+            c.engine.pin_mut().render_offline(480);
+            if i > 300 {
+                let st = c.engine.status();
+                assert!(st.live_fill_ms < 200.0, "fill {} at {i}", st.live_fill_ms);
+            }
+        }
+        assert!(c.engine.status().live_underruns <= 1);
+    }
+
+    #[test]
+    fn separation_rules() {
+        let mut c = core();
+        assert!(c.apply(Cmd::Separate { song_id: "demo-0".into() }, "p").is_err());
+        c.library.push(library::Song {
+            id: "f".into(), title: "f".into(), artist: String::new(), audio: Some("/x.mp3".into()), demo: None,
+            lyrics: library::Lyrics::None, cover: None, video: None, video_gap: 0.0, instrumental: false, pitch: false, added: 0,
+        });
+        c.apply(Cmd::Separate { song_id: "f".into() }, "p").unwrap();
+        assert!(c.apply(Cmd::Separate { song_id: "f".into() }, "p").is_err());
+        let j = c.take_job().unwrap();
+        assert_eq!(c.state_json()["jobs"][0]["status"], "running");
+        c.job_done(j.id, Err("x".into()));
+        assert_eq!(c.jobs[0].status, JobStatus::Failed);
+        assert!(c.take_job().is_none());
     }
 
     #[test]
