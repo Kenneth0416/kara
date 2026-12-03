@@ -42,7 +42,12 @@ pub enum Cmd {
     Gain { value: f32 },
     Seek { seconds: f64 },
     Favorite { song_id: String },
+    /// Switch the look of the console, TV and phones together.
+    Theme { name: String },
 }
+
+/// Visual themes the console, TV and phone pages know how to draw.
+pub const THEMES: &[&str] = &["lounge", "neon", "bauhaus", "brutal", "ink", "hifi", "citypop", "riso", "glass"];
 
 #[derive(Deserialize, Default, Debug)]
 pub struct Browse {
@@ -60,6 +65,8 @@ struct UserData {
     favorites: Vec<String>,
     recent: Vec<String>,
     music_dir: Option<PathBuf>,
+    #[serde(default)]
+    theme: String,
 }
 
 /// A song whose audio still has to be decoded off the lock.
@@ -91,6 +98,7 @@ pub struct Core {
     pub phones: usize,
     favorites: Vec<String>,
     recent: Vec<String>,
+    pub theme: String,
     data_file: Option<PathBuf>,
     pending: Option<PendingLoad>,
     /// qid of the song whose audio is wanted right now (0 = none); decoders poll it.
@@ -128,6 +136,7 @@ impl Core {
             phones: 0,
             favorites: user.favorites,
             recent: user.recent,
+            theme: if THEMES.contains(&user.theme.as_str()) { user.theme } else { THEMES[0].to_string() },
             data_file,
             pending: None,
             loading_qid: Arc::new(AtomicU64::new(0)),
@@ -152,6 +161,7 @@ impl Core {
             favorites: self.favorites.clone(),
             recent: self.recent.clone(),
             music_dir: self.music_dir.clone(),
+            theme: self.theme.clone(),
         };
         if let Ok(b) = serde_json::to_vec_pretty(&u) {
             let _ = std::fs::write(f, b);
@@ -299,6 +309,13 @@ impl Core {
                 } else {
                     self.favorites.insert(0, song_id);
                 }
+                self.save_user();
+            }
+            Cmd::Theme { name } => {
+                if !THEMES.contains(&name.as_str()) {
+                    return Err("沒有這個介面風格".into());
+                }
+                self.theme = name;
                 self.save_user();
             }
         }
@@ -463,6 +480,7 @@ impl Core {
             "favorites": self.favorites.len(),
             "music_dir": self.music_dir.as_ref().map(|d| d.display().to_string()),
             "audio_open": self.engine.status().open,
+            "theme": self.theme,
         })
     }
 }
@@ -542,6 +560,16 @@ mod tests {
         let p = c.take_pending().unwrap();
         c.apply(Cmd::Skip, "c").unwrap();
         assert!(p.is_stale());
+    }
+
+    #[test]
+    fn theme_switch() {
+        let mut c = core();
+        assert_eq!(c.state_json()["theme"], "lounge");
+        c.apply(Cmd::Theme { name: "neon".into() }, "console").unwrap();
+        assert_eq!(c.state_json()["theme"], "neon");
+        assert!(c.apply(Cmd::Theme { name: "nope".into() }, "phone").is_err());
+        assert_eq!(c.theme, "neon");
     }
 
     #[test]

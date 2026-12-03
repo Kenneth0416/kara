@@ -5,10 +5,16 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { parseLrc } from "../shared/lrc";
 import { LyricsView } from "../shared/lyricsView";
+import { artSlot } from "../shared/art";
+import { applyTheme, applyCachedTheme, setAmbient } from "../shared/theme";
+import "./tv.css";
+import "./themes.css";
+
+applyCachedTheme();
 
 interface SongPub { id: string; title: string; artist: string; video: boolean }
 interface Item { qid: number; singer: string; song: SongPub | null }
-interface State { now: Item | null; queue: Item[]; playing: boolean; loading: boolean; video_gap: number }
+interface State { now: Item | null; queue: Item[]; playing: boolean; loading: boolean; video_gap: number; theme?: string }
 interface Playback { status: { position: number; duration: number; playing: boolean } }
 interface PhoneInfo { ok: boolean; local_base: string; key: string }
 
@@ -43,8 +49,14 @@ async function onSongChange() {
   view.setLyrics(text ? parseLrc(text) : null);
 }
 
+function look() {
+  applyTheme(state.theme);
+  setAmbient(state.now?.song ? artSlot(state.now.song.id) : null);
+}
+
 listen<State>("state", (e) => {
   state = e.payload;
+  look();
   if ((state.now?.qid ?? null) !== currentQid) onSongChange();
 });
 
@@ -114,6 +126,7 @@ function frame() {
   const p = await invoke<PhoneInfo>("phone_info");
   if (p.ok) media = { base: p.local_base, key: p.key };
   state = await invoke<State>("get_state");
+  look();
   onSongChange();
   requestAnimationFrame(frame);
 })();
