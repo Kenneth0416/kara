@@ -12,6 +12,15 @@ import "./themes.css";
 
 applyCachedTheme();
 
+// "關閉玻璃模糊" is set on the console; both windows share localStorage, so follow it here too.
+function syncLite() {
+  let on = false;
+  try { on = localStorage.getItem("kara.lite") === "1"; } catch { /* ignore */ }
+  document.documentElement.toggleAttribute("data-lite", on);
+}
+syncLite();
+addEventListener("storage", (e) => { if (e.key === "kara.lite") syncLite(); });
+
 interface SongPub { id: string; title: string; artist: string; video: boolean }
 interface Item { qid: number; singer: string; song: SongPub | null }
 interface State { now: Item | null; queue: Item[]; playing: boolean; loading: boolean; video_gap: number; theme?: string }
