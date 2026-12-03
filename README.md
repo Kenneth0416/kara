@@ -63,6 +63,16 @@ npm run tauri dev
 
 MV 建議用 H.264 的 MP4。電視放不了的影片會自動改用動態背景。
 
+## 介面風格
+
+點歌台右上角的「風格」可以換 9 種介面，點歌台、電視和所有手機會一起換，選擇會記在 `kara-user.json`：
+
+輕唱（預設）、霓虹招牌、包浩斯、新粗野主義、水墨宣紙、卡帶音響、城市流行、孔版印刷、空間玻璃。
+
+- 字型從 Google Fonts 載入；沒有網路時會改用系統字型（Mac：蘋方、宋體、楷體；Windows：微軟正黑體、新細明體、標楷體），版面不變。
+- 「空間玻璃」的背景顏色跟著正在唱的歌變。它的玻璃模糊最吃顯示卡，舊電腦可以在風格面板勾「關閉玻璃模糊」。
+- 新增風格：在 `src/shared/theme.ts`、`src-tauri/src/core.rs` 的 `THEMES` 和 `phone.html` 加上同一個 id，再到 `src/console/themes.css`、`src/tv/themes.css`、`phone.html` 各寫一段樣式。
+
 ## 手機連不上時
 
 - 確認手機不是用行動網路，也不是連「訪客 Wi-Fi」（很多路由器會隔離訪客裝置）。
@@ -83,9 +93,10 @@ src-tauri/
   src/phone.html     手機點歌頁（內嵌進 App）
   src/lib.rs         Tauri 指令、電視視窗自動偵測與全螢幕
 src/
-  console/           控制台
-  tv/                電視畫面
+  console/           控制台（themes.css：各風格樣式）
+  tv/                電視畫面（themes.css：各風格的歌詞和背景）
   shared/lrc.ts      LRC 歌詞解析（含逐字）
+  shared/theme.ts    風格清單、字型載入、套用風格
 ```
 
 測試：`npm test`（歌詞解析）、`cd src-tauri && cargo test --lib`（點歌佇列）。

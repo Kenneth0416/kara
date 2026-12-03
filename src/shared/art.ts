@@ -1,11 +1,9 @@
-// Artwork: the song's cover if it has one, otherwise a generated gradient with its first character.
+// Artwork: the song's cover if it has one, otherwise a generated tile with its first character.
+// Generated tiles only carry a palette slot (data-pal 0–7); the colours come from the theme CSS.
 
 export interface ArtSong { id: string; title: string; cover?: boolean }
 
-const PALETTES = [
-  ["#3da394", "#1d4f48"], ["#fa9159", "#a8433a"], ["#525c8f", "#272b4a"], ["#d9667f", "#6d2a3f"],
-  ["#8f7ad9", "#3b2f6e"], ["#5aa6d9", "#1f4a6e"], ["#c9a23f", "#6b4b19"], ["#6fb36a", "#2d5a2a"],
-];
+const SLOTS = 8;
 
 function hash(s: string): number {
   let h = 2166136261;
@@ -13,17 +11,21 @@ function hash(s: string): number {
   return h >>> 0;
 }
 
-export function artStyle(song: ArtSong | null | undefined, mediaBase: string, key: string): { style: string; glyph: string } {
-  if (!song) return { style: "background:#272c2a", glyph: "♪" };
+/** Palette slot of a song or artist id (0–7). */
+export function artSlot(id: string): number {
+  return hash(id) % SLOTS;
+}
+
+export function artStyle(song: ArtSong | null | undefined, mediaBase: string, key: string): { attrs: string; glyph: string } {
+  if (!song) return { attrs: "", glyph: "♪" };
   if (song.cover && mediaBase)
-    return { style: `background-image:url('${mediaBase}/media/${encodeURIComponent(song.id)}/cover?k=${key}')`, glyph: "" };
-  const [a, b] = PALETTES[hash(song.id) % PALETTES.length];
+    return { attrs: `style="background-image:url('${mediaBase}/media/${encodeURIComponent(song.id)}/cover?k=${key}')"`, glyph: "" };
   const glyph = [...song.title.trim()][0] ?? "♪";
-  return { style: `background:linear-gradient(135deg, ${a}, ${b})`, glyph };
+  return { attrs: `data-pal="${hash(song.id) % SLOTS}"`, glyph };
 }
 
 export function artHtml(song: ArtSong | null | undefined, mediaBase: string, key: string, cls = ""): string {
-  const { style, glyph } = artStyle(song, mediaBase, key);
+  const { attrs, glyph } = artStyle(song, mediaBase, key);
   const g = glyph.replace(/[&<>"]/g, "");
-  return `<div class="art ${cls}" style="${style}">${g ? `<span class="glyph">${g}</span>` : ""}</div>`;
+  return `<div class="art ${cls}" ${attrs}>${g ? `<span class="glyph">${g}</span>` : ""}</div>`;
 }

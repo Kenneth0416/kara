@@ -1,35 +1,46 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 [hidden] { display: none !important; }
 html, body { width: 100%; height: 100%; overflow: hidden; background: #000; cursor: none; }
-body { font-family: -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; color: #fff; }
+/* Lyric and background tokens; tv-themes.css overrides them per theme. */
+:root {
+  --font-lyric: -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  --lyr-weight: 900;
+  --lyr-base: #fff; --lyr-base-shadow: 2px 2px 3px #000, 0 0 8px #000;
+  --lyr-fill: #ffd400; --lyr-fill-shadow: 2px 2px 3px #000, 0 0 8px #000;
+  --lyr-next: rgba(255,255,255,.78); --lyr-next-shadow: 0 2px 6px #000;
+  --intro: #7bf0c4; --tag-bg: #d4f257; --tag-ink: #101312; --osd-accent: #d4f257;
+  --blob-a: #3da394; --blob-b: #525c8f; --blob-c: #d4f257; --bg-base: #0b0f0e;
+}
+body { font-family: var(--font-lyric); color: #fff; }
 
 /* Background when the song has no video. */
-#bg { position: fixed; inset: 0; background: #0b0f0e; overflow: hidden; }
+#bg { position: fixed; inset: 0; background: var(--bg-base); overflow: hidden; }
 .blob { position: absolute; width: 70vmax; height: 70vmax; border-radius: 50%; filter: blur(100px); opacity: .5; }
-.blob.a { background: #3da394; left: -20vmax; top: -25vmax; animation: drift 26s ease-in-out infinite alternate; }
-.blob.b { background: #525c8f; right: -25vmax; bottom: -30vmax; animation: drift 31s ease-in-out infinite alternate-reverse; }
-.blob.c { background: #d4f257; left: 30vmax; top: 35vmax; width: 40vmax; height: 40vmax; opacity: .18; animation: drift 22s ease-in-out infinite alternate; }
+.blob.a { background: var(--blob-a); left: -20vmax; top: -25vmax; animation: drift 26s ease-in-out infinite alternate; }
+.blob.b { background: var(--blob-b); right: -25vmax; bottom: -30vmax; animation: drift 31s ease-in-out infinite alternate-reverse; }
+.blob.c { background: var(--blob-c); left: 30vmax; top: 35vmax; width: 40vmax; height: 40vmax; opacity: .18; animation: drift 22s ease-in-out infinite alternate; }
 @keyframes drift { to { transform: translate(18vmax, 12vmax) scale(1.2); } }
 #video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
 #shade { position: fixed; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,.6) 0%, transparent 26%, rgba(0,0,0,.15) 50%, rgba(0,0,0,.88) 100%); }
 
 #stage { position: fixed; left: 5vw; right: 5vw; bottom: 8vh; display: flex; flex-direction: column; align-items: center; }
-#intro { font-size: 2.6vh; font-weight: 600; color: #7bf0c4; margin-bottom: 2.4vh; letter-spacing: .05em; }
+#intro { font-size: 2.6vh; font-weight: 600; color: var(--intro); margin-bottom: 2.4vh; letter-spacing: .05em; }
 .lyrics { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 2.2vh; }
 .lyr-cur, .lyr-next { white-space: nowrap; text-align: center; line-height: 1.2; }
-.lyr-cur { font-size: 8.4vh; font-weight: 900; min-height: 1.2em; }
-.lyr-next { font-size: 4.4vh; font-weight: 700; color: rgba(255,255,255,.78); min-height: 1.2em; text-shadow: 0 2px 6px #000; }
+.lyr-cur { font-size: 8.4vh; font-weight: var(--lyr-weight); min-height: 1.2em; }
+.lyr-next { font-size: 4.4vh; font-weight: 700; color: var(--lyr-next); min-height: 1.2em; text-shadow: var(--lyr-next-shadow); }
 /* White text, a yellow layer revealed left to right on top. */
-.w { position: relative; display: inline-block; color: #fff; text-shadow: 2px 2px 3px #000, 0 0 8px #000; }
-.w::after { content: attr(data-text); position: absolute; left: 0; top: 0; color: #ffd400; white-space: pre;
-  clip-path: inset(0 calc(100% - var(--p)) 0 0); text-shadow: 2px 2px 3px #000, 0 0 8px #000; }
+.w { position: relative; display: inline-block; color: var(--lyr-base); text-shadow: var(--lyr-base-shadow); }
+/* The clip reaches past the glyph box on top, bottom and left so glows and offsets aren't cut. */
+.w::after { content: attr(data-text); position: absolute; left: 0; top: 0; color: var(--lyr-fill); white-space: pre;
+  clip-path: inset(-40% calc(100% - var(--p)) -40% -20%); text-shadow: var(--lyr-fill-shadow); }
 
 .osd { position: fixed; text-shadow: 0 2px 12px rgba(0,0,0,.8); }
 #osd-title { left: 6vw; top: 9vh; animation: fadein .6s ease; }
-#osd-title .tag { display: inline-block; font-size: 2vh; font-weight: 700; padding: .6vh 1.4vh; border-radius: 99px; background: #d4f257; color: #101312; text-shadow: none; }
-#osd-title .t { font-size: 8vh; font-weight: 900; margin-top: 1.6vh; }
+#osd-title .tag { display: inline-block; font-size: 2vh; font-weight: 700; padding: .6vh 1.4vh; border-radius: 99px; background: var(--tag-bg); color: var(--tag-ink); text-shadow: none; }
+#osd-title .t { font-size: 8vh; font-weight: var(--lyr-weight); margin-top: 1.6vh; }
 #osd-title .a { font-size: 3.4vh; opacity: .85; margin-top: .6vh; }
 #osd-title .s { font-size: 2.8vh; opacity: .75; margin-top: 1.6vh; }
 #osd-next { right: 4vw; top: 5vh; font-size: 2.8vh; font-weight: 600; padding: 1.2vh 2.4vh; border-radius: 99px; background: rgba(0,0,0,.55); animation: fadein .4s ease; }
-#osd-next b { color: #d4f257; margin-right: .6em; }
+#osd-next b { color: var(--osd-accent); margin-right: .6em; }
 @keyframes fadein { from { opacity: 0; transform: translateY(1.5vh); } }

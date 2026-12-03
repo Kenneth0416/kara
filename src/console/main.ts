@@ -3,7 +3,12 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { artHtml } from "../shared/art";
+import "./console.css";
+import "./themes.css";
+import { artHtml, artSlot } from "../shared/art";
+import { THEMES, applyTheme, applyCachedTheme, setAmbient } from "../shared/theme";
+
+applyCachedTheme();
 
 interface SongPub {
   id: string; title: string; artist: string; demo: boolean; lyrics: boolean; format: string;
@@ -13,6 +18,7 @@ interface Item { qid: number; singer: string; from: string; song: SongPub | null
 interface State {
   now: Item | null; queue: Item[]; playing: boolean; loading: boolean; load_error: string; gain: number;
   phones: number; library_size: number; favorites: number; music_dir: string | null; audio_open: boolean;
+  theme: string;
 }
 interface Status {
   open: boolean; playing: boolean; position: number; duration: number; sample_rate: number;
@@ -328,6 +334,9 @@ $("singer").addEventListener("change", () => store.set("kara.singer", singer()))
 function renderState(s: State) {
   const prev = state;
   state = s;
+  const themeChanged = applyTheme(s.theme) !== prev?.theme;
+  if (themeChanged) renderThemes();
+  setAmbient(s.now?.song ? artSlot(s.now.song.id) : null);
   renderQueue(s);
   const now = s.now;
   $("np-art").outerHTML = art(now?.song, "np-art").replace('class="art np-art"', 'class="art np-art" id="np-art"');
@@ -346,7 +355,8 @@ function renderState(s: State) {
   // Re-render pages whose content depends on the queue / library.
   const changed = !prev || prev.library_size !== s.library_size || prev.music_dir !== s.music_dir || prev.favorites !== s.favorites ||
     prev.now?.qid !== s.now?.qid || prev.queue.length !== s.queue.length;
-  if (changed) render();
+  // Theme changes alter paddings and borders, so card counts per page can change too.
+  if (changed || themeChanged) render();
 }
 
 $("btn-toggle").onclick = () => send({ cmd: "toggle" });
@@ -384,17 +394,17 @@ function renderStatus(st: Status) {
 
 // ---------- drawers ----------
 
-function openDrawer(which: "settings" | "phone") {
+const DRAWERS = ["settings", "phone", "theme"] as const;
+function openDrawer(which: (typeof DRAWERS)[number]) {
   $("scrim").hidden = false;
-  $("drawer-settings").hidden = which !== "settings";
-  $("drawer-phone").hidden = which !== "phone";
+  for (const d of DRAWERS) $(`drawer-${d}`).hidden = d !== which;
 }
 function closeDrawers() {
   $("scrim").hidden = true;
-  $("drawer-settings").hidden = true;
-  $("drawer-phone").hidden = true;
+  for (const d of DRAWERS) $(`drawer-${d}`).hidden = true;
 }
 $("btn-settings").onclick = () => openDrawer("settings");
+$("btn-theme").onclick = () => openDrawer("theme");
 $("btn-phone").onclick = () => openDrawer("phone");
 $("scrim").onclick = closeDrawers;
 document.querySelectorAll<HTMLElement>("[data-close]").forEach((b) => (b.onclick = closeDrawers));
@@ -402,6 +412,36 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeDrawers();
   if (e.key === " " && !(e.target instanceof HTMLInputElement)) { e.preventDefault(); send({ cmd: "toggle" }); }
 });
+
+// ---------- theme ----------
+
+function renderThemes() {
+  const cur = document.documentElement.dataset.theme;
+  $("themes").innerHTML = THEMES.map((t) => `
+    <button class="theme-card ${t.id === cur ? "on" : ""}" data-theme-id="${t.id}">
+      <span class="sw">${t.sw.map((c) => `<i style="background:${c}"></i>`).join("")}</span>
+      <span class="nm"><b>${t.name}</b><span>${t.en}</span></span>
+    </button>`).join("");
+  $("lite-row").hidden = cur !== "glass";
+}
+$("themes").addEventListener("click", (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>("[data-theme-id]");
+  if (!b) return;
+  // Apply here at once; the core then tells the TV and phones.
+  applyTheme(b.dataset.themeId);
+  renderThemes();
+  render();
+  send({ cmd: "theme", name: b.dataset.themeId });
+});
+const lite = store.get("kara.lite") === "1";
+document.documentElement.toggleAttribute("data-lite", lite);
+$<HTMLInputElement>("theme-lite").checked = lite;
+$("theme-lite").addEventListener("change", (e) => {
+  const on = (e.target as HTMLInputElement).checked;
+  document.documentElement.toggleAttribute("data-lite", on);
+  store.set("kara.lite", on ? "1" : "0");
+});
+renderThemes();
 
 // ---------- audio device ----------
 

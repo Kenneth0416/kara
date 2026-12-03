@@ -1,0 +1,158 @@
+/* TV themes: lyric treatment plus the background shown when a song has no MV.
+   Lyrics must stay readable over any MV, so every theme keeps a dark or paper halo around the text. */
+
+/* 霓虹招牌: unlit tube outline, lit word by word with a pink glow. */
+:root[data-theme="neon"] {
+  --font-lyric: "Chiron Sung HK", "Songti TC", "PMingLiU", serif;
+  --lyr-base: rgba(255,200,230,.12); --lyr-base-shadow: 0 0 10px rgba(0,0,0,.9);
+  --lyr-fill: #fff2f8; --lyr-fill-shadow: 0 0 6px #fff, 0 0 16px #ff3e9a, 0 0 36px #ff3e9a, 0 0 72px #ff3e9a;
+  --lyr-next: #cffcff; --lyr-next-shadow: 0 0 8px rgba(52,245,255,.8), 0 0 22px rgba(52,245,255,.5), 0 2px 6px #000;
+  --intro: #ffb43a; --tag-bg: #ff3e9a; --tag-ink: #fff; --osd-accent: #34f5ff;
+  --bg-base: #07060d; --blob-a: #ff3e9a; --blob-b: #34f5ff; --blob-c: #ffb43a;
+  & .w { -webkit-text-stroke: .02em rgba(255,90,170,.55); }
+  & .w::after { -webkit-text-stroke: .02em #fff; }
+  & .blob { opacity: .32; }
+  & #bg::after { content: "夜歌廳"; position: absolute; right: 8vw; top: 8vh; writing-mode: vertical-rl; font: 900 9vh "Chiron Sung HK", serif; letter-spacing: .1em;
+    color: #ffe2b0; text-shadow: 0 0 10px #ffb43a, 0 0 30px #ffb43a; filter: blur(3px); opacity: .5; }
+  & #osd-title .t { font-family: var(--font-lyric); text-shadow: 0 0 10px #ff3e9a, 0 0 30px #ff3e9a; }
+}
+
+/* 包浩斯: white heavy type, a yellow block sweeps under the sung part. */
+:root[data-theme="bauhaus"] {
+  --font-lyric: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  --lyr-base: #fff; --lyr-base-shadow: 0 0 10px rgba(0,0,0,.6);
+  --lyr-fill: #151515; --lyr-fill-shadow: none;
+  --lyr-next: #efeee9; --intro: #f3bd17; --tag-bg: #d7301f; --tag-ink: #fff; --osd-accent: #f3bd17;
+  --bg-base: #151515;
+  & .w::after { background: #f3bd17; padding: 0 .04em; margin: 0 -.04em; }
+  & .lyr-next::before { content: ""; display: inline-block; width: .45em; height: .45em; border-radius: 50%; background: #d7301f; margin-right: .5em; vertical-align: .05em; }
+  & .blob { display: none; }
+  & #bg::before { content: ""; position: absolute; width: 60vh; height: 60vh; border-radius: 50%; background: #d7301f; left: -12vh; top: -26vh;
+    box-shadow: 95vw 70vh 0 -12vh #f3bd17; }
+  & #bg::after { content: ""; position: absolute; width: 40vh; height: 40vh; background: #1c4b9c; right: 12vw; top: -8vh; transform: rotate(12deg); animation: bh-spin 60s linear infinite; }
+  & #osd-title .tag { border-radius: 0; }
+}
+@keyframes bh-spin { to { transform: rotate(372deg); } }
+
+/* 新粗野主義: each line in a white sticker box; the sung part turns yellow. */
+:root[data-theme="brutal"] {
+  --font-lyric: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  --lyr-base: #0a0a0a; --lyr-base-shadow: none; --lyr-fill: #0a0a0a; --lyr-fill-shadow: none;
+  --lyr-next: #fff; --lyr-next-shadow: none; --intro: #ffd23f; --tag-bg: #ffd23f; --tag-ink: #0a0a0a; --osd-accent: #ffd23f;
+  --bg-base: #ff5fa2;
+  & .lyr-cur:not(:empty) { background: #fff; border: .06em solid #0a0a0a; border-radius: .18em; box-shadow: .12em .12em 0 #0a0a0a; padding: .02em .3em; }
+  & .w::after { background: #ffd23f; }
+  & .lyr-next:not(:empty) { background: #0a0a0a; padding: .1em .5em; border-radius: .2em; transform: rotate(-1.5deg); }
+  & .lyrics { gap: 3.4vh; }
+  & #bg { background: linear-gradient(135deg, #ff5fa2, #ff9a3d); }
+  & .blob { display: none; }
+  & #bg::before { content: ""; position: absolute; width: 40vh; height: 40vh; border-radius: 50%; background: #ffd23f; border: .8vh solid #0a0a0a; box-shadow: 1.8vh 1.8vh 0 #0a0a0a; right: 12vw; top: 9vh; }
+  & #bg::after { content: ""; position: absolute; width: 32vh; height: 20vh; background: #74a4ff; border: .8vh solid #0a0a0a; box-shadow: 1.8vh 1.8vh 0 #0a0a0a; left: 9vw; top: 16vh; transform: rotate(-8deg); }
+  & #osd-title .tag, & #osd-next { border: .3vh solid #0a0a0a; box-shadow: .6vh .6vh 0 #0a0a0a; }
+  & #osd-next { background: #fff; color: #0a0a0a; text-shadow: none; }
+  & #osd-next b { color: #0a0a0a; background: #ffd23f; padding: 0 .3em; }
+}
+
+/* 水墨宣紙: pale ink filled with dark ink; a paper halo keeps it readable over video. */
+:root[data-theme="ink"] {
+  --font-lyric: "LXGW WenKai TC", "Kaiti TC", "DFKai-SB", "BiauKai", serif;
+  --lyr-weight: 700;
+  --lyr-base: rgba(28,28,26,.28); --lyr-base-shadow: 0 0 .3em rgba(240,239,233,.95), 0 0 .6em rgba(240,239,233,.8);
+  --lyr-fill: #1c1c1a; --lyr-fill-shadow: none;
+  --lyr-next: rgba(28,28,26,.7); --lyr-next-shadow: 0 0 .3em rgba(240,239,233,.95), 0 0 .6em rgba(240,239,233,.8);
+  --intro: #b8352a; --tag-bg: #b8352a; --tag-ink: #f6f1e7; --osd-accent: #b8352a;
+  --bg-base: #ecebe5;
+  & .lyr-cur { letter-spacing: .12em; }
+  & .lyr-next { letter-spacing: .2em; }
+  & #shade { background: linear-gradient(180deg, transparent 50%, rgba(236,235,229,.55) 100%); }
+  & .blob { display: none; }
+  & #bg { background: linear-gradient(#f3f2ed, #dcdbd4 70%, #cfcec7); }
+  & #bg::before { content: ""; position: absolute; left: -5%; width: 65%; top: 28%; bottom: 10%; background: linear-gradient(rgba(28,28,26,.55), rgba(28,28,26,.04) 80%);
+    clip-path: polygon(0 100%, 0 40%, 10% 25%, 20% 45%, 34% 8%, 46% 38%, 58% 30%, 72% 62%, 86% 55%, 100% 100%); }
+  & #bg::after { content: ""; position: absolute; width: 12vh; height: 12vh; border-radius: 50%; background: #b8352a; right: 17vw; top: 13vh; opacity: .85; }
+  & #osd-title { text-shadow: 0 0 .4em rgba(240,239,233,.95); color: #1c1c1a; }
+  & #osd-title .t { font-family: var(--font-lyric); }
+  & #osd-title .tag { border-radius: 2px; }
+  & #osd-next { background: rgba(240,239,233,.85); color: #1c1c1a; text-shadow: none; font-family: var(--font-lyric); }
+}
+
+/* 卡帶音響: VFD dot-matrix panel, cyan lights up as you sing; next line in amber. */
+:root[data-theme="hifi"] {
+  --font-lyric: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  --lyr-weight: 700;
+  --lyr-base: rgba(95,242,218,.16); --lyr-base-shadow: none; --lyr-fill: #b8fff3; --lyr-fill-shadow: none;
+  --lyr-next: #ffb02e; --lyr-next-shadow: none; --intro: #ffb02e; --tag-bg: #ff5a1f; --tag-ink: #fff; --osd-accent: #ffb02e;
+  --bg-base: #0a0a08; --blob-a: #5a3a1c; --blob-b: #1d3a44; --blob-c: #ff5a1f;
+  & #stage { left: 8vw; right: 8vw; bottom: 6vh; padding: 3.4vh 3vw 3.8vh; background: rgba(5,8,7,.8); border-radius: 1.6vh; box-shadow: inset 0 0 0 1px rgba(95,242,218,.15); }
+  & .lyr-cur { letter-spacing: .06em; filter: drop-shadow(0 0 .12em rgba(95,242,218,.55)); }
+  & .lyr-next { filter: drop-shadow(0 0 .12em rgba(255,176,46,.5)); }
+  & .lyr-cur, & .lyr-next { -webkit-mask: radial-gradient(circle, #000 56%, transparent 64%) 0 0 / .6vh .6vh; mask: radial-gradient(circle, #000 56%, transparent 64%) 0 0 / .6vh .6vh; }
+  & #intro { font-family: "Share Tech Mono", monospace; }
+  & #bg::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(transparent 0 3px, rgba(0,0,0,.35) 3px 4px), radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,.7)); }
+  & #osd-title .tag { border-radius: .4vh; font-family: "Michroma", sans-serif; letter-spacing: .14em; }
+  & #osd-next { border-radius: .6vh; background: rgba(5,8,7,.85); color: #ffcf7a; font-family: "Share Tech Mono", "Noto Sans TC", monospace; }
+}
+
+/* 城市流行: italic white type with a navy hard shadow; sung part turns sun yellow. */
+:root[data-theme="citypop"] {
+  --font-lyric: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  --lyr-base: #fff; --lyr-base-shadow: .06em .06em 0 #1d2b55; --lyr-fill: #ffcf5c; --lyr-fill-shadow: .06em .06em 0 #1d2b55;
+  --lyr-next: #fff; --lyr-next-shadow: .06em .06em 0 #1d2b55; --intro: #ffcf5c; --tag-bg: #ff7a63; --tag-ink: #fff; --osd-accent: #ffcf5c;
+  --bg-base: #ff9ec4;
+  & .lyr-cur, & .lyr-next { transform: skewX(-8deg); }
+  & .blob { display: none; }
+  & #bg { background: linear-gradient(#5b7fe0 0, #ff9ec4 36%, #ffcf5c 62%, #3b4fb0 62%, #1d2b55); }
+  & #bg::before { content: ""; position: absolute; width: 58vh; height: 58vh; border-radius: 50%; left: calc(50% - 29vh); top: 15vh; background: linear-gradient(#fff3c2, #ff7a63);
+    -webkit-mask: linear-gradient(#000 0 44%, transparent 44% 48%, #000 48% 55%, transparent 55% 59%, #000 59% 65%, transparent 65% 69%, #000 69%); mask: linear-gradient(#000 0 44%, transparent 44% 48%, #000 48% 55%, transparent 55% 59%, #000 59% 65%, transparent 65% 69%, #000 69%);
+    clip-path: inset(0 0 calc(100% - (62vh - 15vh)) 0); }
+  & #bg::after { content: ""; position: absolute; left: 0; right: 0; top: 62%; bottom: 0; background: repeating-linear-gradient(180deg, rgba(255,207,92,.5) 0 .4vh, transparent .4vh 3vh);
+    -webkit-mask: linear-gradient(90deg, transparent 28%, #000 42% 58%, transparent 72%); mask: linear-gradient(90deg, transparent 28%, #000 42% 58%, transparent 72%); }
+  & #osd-title .t { transform: skewX(-8deg); text-shadow: .06em .06em 0 #1d2b55; }
+  & #osd-title .tag { border-radius: .4vh; }
+  & #osd-next { background: #1d2b55; border-radius: .6vh; }
+}
+
+/* 孔版印刷: blue outline type that fills solid with a pink misregistered shadow. */
+:root[data-theme="riso"] {
+  --font-lyric: "Noto Serif TC", "Songti TC", "PMingLiU", serif;
+  --lyr-base: rgba(245,243,238,.35); --lyr-base-shadow: 0 0 .25em rgba(245,243,238,.9);
+  --lyr-fill: #0078bf; --lyr-fill-shadow: .06em .05em 0 rgba(255,72,176,.9);
+  --lyr-next: #ff48b0; --lyr-next-shadow: 0 0 .25em rgba(245,243,238,.95);
+  --intro: #ff48b0; --tag-bg: #ffe800; --tag-ink: #0078bf; --osd-accent: #ff48b0;
+  --bg-base: #f5f3ee;
+  & .w { -webkit-text-stroke: .025em #0078bf; }
+  & .w::after { -webkit-text-stroke: 0; }
+  & #shade { background: linear-gradient(180deg, transparent 45%, rgba(245,243,238,.75) 100%); }
+  & .blob { display: none; }
+  & #bg { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .16 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"), #f5f3ee; }
+  & #bg::before { content: ""; position: absolute; width: 100vh; height: 100vh; border-radius: 50%; left: -18vh; top: -40vh; background: radial-gradient(#ff48b0 42%, transparent 46%) 0 0 / 1.6vh 1.6vh;
+    -webkit-mask: radial-gradient(closest-side, #000 45%, transparent); mask: radial-gradient(closest-side, #000 45%, transparent); mix-blend-mode: multiply; }
+  & #bg::after { content: ""; position: absolute; width: 80vh; height: 80vh; border-radius: 50%; right: -12vh; top: -22vh; background: radial-gradient(#0078bf 42%, transparent 46%) 0 0 / 1.3vh 1.3vh;
+    -webkit-mask: radial-gradient(closest-side, #000 35%, transparent); mask: radial-gradient(closest-side, #000 35%, transparent); mix-blend-mode: multiply; }
+  & #osd-title { color: #0078bf; text-shadow: .05em .05em 0 rgba(255,72,176,.85); }
+  & #osd-title .tag { text-shadow: none; }
+  & #osd-next { background: #0078bf; color: #f5f3ee; text-shadow: none; }
+}
+
+/* 空間玻璃: soft colour field from the song's palette; sung words go fully opaque. */
+:root[data-theme="glass"] {
+  --font-lyric: "Manrope", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  --lyr-weight: 800;
+  --lyr-base: rgba(255,255,255,.32); --lyr-base-shadow: 0 2px 20px rgba(0,0,0,.25);
+  --lyr-fill: #fff; --lyr-fill-shadow: 0 0 .4em rgba(255,255,255,.35);
+  --lyr-next: rgba(255,255,255,.5); --lyr-next-shadow: none;
+  --intro: rgba(255,255,255,.75); --tag-bg: rgba(255,255,255,.9); --tag-ink: #14181b; --osd-accent: #fff;
+  --bg-base: #10161a; --blob-a: var(--amb-a, #d0612e); --blob-b: var(--amb-b, #1f7a80); --blob-c: var(--amb-c, #5a2a55);
+  & .blob { opacity: .7; filter: blur(120px); transition: background 1.2s; }
+  & .blob.c { opacity: .55; }
+  & #osd-next { background: rgba(255,255,255,.14); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+}
+
+:root[data-theme="glass"][data-lite] {
+  & .blob { filter: blur(60px); animation: none; }
+  & #osd-next { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(20,26,30,.8); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #bg::after, .blob { animation: none !important; }
+}

@@ -4,7 +4,6 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Kara 點歌台</title>
-<link rel="stylesheet" href="/src/console/console.css" />
 </head>
 <body>
 <header class="top">
@@ -19,6 +18,7 @@
   </label>
   <div class="top-actions">
     <button class="pill" id="btn-phone"><svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.5" /><path d="M11 17.5h2" /></svg><span id="phone-label">手機點歌</span></button>
+    <button class="pill" id="btn-theme"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.6-.8 1.3-1.7-.4-1 .3-2.3 1.6-2.3H17a4 4 0 0 0 4-4c0-5.5-4-10-9-10z" /><circle cx="7.5" cy="11" r="1.2" class="fill" /><circle cx="10.5" cy="7" r="1.2" class="fill" /><circle cx="15" cy="7.5" r="1.2" class="fill" /></svg><span>風格</span></button>
     <button class="pill" id="btn-settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg><span id="audio-label">聲音設定</span><i class="dot" id="audio-dot"></i></button>
     <span class="pill ghost" id="tv-label">電視：未偵測</span>
   </div>
@@ -97,6 +97,13 @@
   <p class="muted small">支援 UltraStar 歌包（txt 歌譜 + 音訊，可含伴奏、MV、封面）和一般音訊檔（WAV、MP3、M4A、FLAC）搭配同名 .lrc。</p>
   <hr />
   <p class="muted small">實測回報用的狀態檔：<code id="snapshot-path"></code></p>
+</aside>
+
+<aside class="drawer" id="drawer-theme" hidden>
+  <div class="drawer-h"><h2>介面風格</h2><button class="icon-btn" data-close>✕</button></div>
+  <p class="muted small">點歌台、電視和所有手機會一起換。</p>
+  <div class="themes" id="themes"></div>
+  <label class="check" id="lite-row" hidden><input type="checkbox" id="theme-lite" /> 關閉玻璃模糊（舊電腦比較順）</label>
 </aside>
 
 <aside class="drawer" id="drawer-phone" hidden>
