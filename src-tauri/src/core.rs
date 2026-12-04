@@ -54,6 +54,8 @@ pub struct BluetoothInfo {
     pub default_out: String,
     /// The default output is VB-Cable, so the phone's sound reaches Kara.
     pub route_ok: bool,
+    /// Result of the last connect attempt, when it failed.
+    pub notice: String,
 }
 
 /// AirPlay receiver (shairport-sync) as seen by the UI.
@@ -108,6 +110,11 @@ pub enum Cmd {
     Airplay { on: bool },
     /// Turn Bluetooth receive (Windows) on or off.
     Bluetooth { on: bool },
+    /// Pull a paired phone's audio to the PC over Bluetooth (empty name = disconnect).
+    BtConnect {
+        #[serde(default)]
+        name: String,
+    },
     /// Which audio input to use for the "external source" (Bluetooth / line-in / loopback).
     LiveDevice {
         name: String,
@@ -185,6 +192,8 @@ pub struct Core {
     pub live_source: Option<&'static str>,
     pub airplay: AirplayInfo,
     pub bluetooth: BluetoothInfo,
+    /// Pending connect / disconnect for the Bluetooth thread.
+    pub bluetooth_request: Option<crate::bluetooth::BtRequest>,
     pub live_device: Option<String>,
     pub live_channel: u32,
     pub jobs: Vec<Job>,
@@ -237,6 +246,7 @@ impl Core {
                 enabled: user.bluetooth && crate::bluetooth::SUPPORTED,
                 ..Default::default()
             },
+            bluetooth_request: None,
             live_device: user.live_device,
             live_channel: user.live_channel,
             jobs: Vec::new(),
@@ -406,6 +416,22 @@ impl Core {
                 }
                 self.save_user();
             }
+            Cmd::BtConnect { name } => {
+                if !self.bluetooth.enabled {
+                    return Err("藍牙接收還沒開，請在點歌台「聲音設定 → 歌庫沒有的歌」打開".into());
+                }
+                let name = name.trim().to_string();
+                self.bluetooth.notice.clear();
+                self.bluetooth_request = Some(if name.is_empty() {
+                    crate::bluetooth::BtRequest::Disconnect
+                } else {
+                    if !self.bluetooth.phones.contains(&name) {
+                        return Err("找不到這支手機，請先在 Windows 配對".into());
+                    }
+                    crate::bluetooth::BtRequest::Connect(name)
+                });
+                self.touch();
+            }
             Cmd::LiveDevice { name, channel } => {
                 let name = name.trim().to_string();
                 self.live_device = (!name.is_empty()).then_some(name);
@@ -554,6 +580,11 @@ impl Core {
         }
     }
 
+    pub fn bt_notice(&mut self, notice: String) {
+        self.bluetooth.notice = notice;
+        self.touch();
+    }
+
     /// Paired phones and the one streaming now, from the Bluetooth thread.
     pub fn bt_update(&mut self, phones: Vec<String>, connected: Option<String>, error: String) {
         let was = self.bluetooth.connected.clone();
@@ -562,6 +593,7 @@ impl Core {
         self.bluetooth.connected = connected.clone();
         self.bluetooth.error = error;
         if was.is_none() && connected.is_some() {
+            self.bluetooth.notice.clear();
             self.refresh_cable();
             // Nothing going on: a phone that connects just plays, like AirPlay.
             if self.now.is_none() && self.queue.is_empty() {
@@ -1074,6 +1106,13 @@ mod tests {
         c.bt_update(vec!["P".into()], None, String::new());
         assert!(c.queue.is_empty());
         assert_eq!(c.now.as_ref().unwrap().song_id, "demo-0");
+        // Connect requests go to the Bluetooth thread; unknown phones are refused.
+        c.bt_update(vec!["P".into()], None, String::new());
+        c.apply(Cmd::BtConnect { name: "P".into() }, "phone").unwrap();
+        assert_eq!(c.bluetooth_request, Some(crate::bluetooth::BtRequest::Connect("P".into())));
+        assert!(c.apply(Cmd::BtConnect { name: "Q".into() }, "phone").is_err());
+        c.apply(Cmd::BtConnect { name: "".into() }, "phone").unwrap();
+        assert_eq!(c.bluetooth_request, Some(crate::bluetooth::BtRequest::Disconnect));
         // Turned off: queuing a Bluetooth song is refused.
         c.apply(Cmd::Bluetooth { on: false }, "c").unwrap();
         assert!(c.apply(Cmd::AddLive { source: "bluetooth".into(), title: "".into(), singer: "".into(), front: false }, "c").is_err());

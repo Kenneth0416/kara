@@ -310,8 +310,9 @@ li .art { width:58px; height:50px; }
       </div>
       <div class="panel" id="bt-panel" hidden>
         <h3><svg viewBox="0 0 24 24"><path d="M7 7l10 10-5 5V2l5 5L7 17"/></svg>用藍牙直接播（iPhone／Android）</h3>
-        <p id="bt-help">第一次先在電腦的 Windows 藍牙設定配對這支手機。之後手機的藍牙選這台電腦，再播手機裡的歌。音量跟伴奏一樣用上面的滑桿調。</p>
+        <p id="bt-help">第一次先在電腦的 Windows 藍牙設定配對這支手機。之後按下面自己手機的名字連線，再播手機裡的歌。音量跟伴奏一樣用上面的滑桿調。</p>
         <p id="bt-state" class="small"></p>
+        <div id="bt-phones"></div>
         <button class="btn soft" id="bt-add">插播藍牙臨時歌曲</button>
       </div>
       <div class="panel" id="ap-panel">
@@ -528,6 +529,12 @@ li .art { width:58px; height:50px; }
   $("ap-add").onclick = function () { addLive("airplay", false); };
   $("dev-add").onclick = function () { addLive("device", false); };
   $("bt-add").onclick = function () { addLive("bluetooth", false); };
+  $("bt-phones").onclick = function (e) {
+    var b = e.target.closest ? e.target.closest("[data-bt]") : null;
+    if (!b) return;
+    var name = b.getAttribute("data-bt");
+    if (send({ cmd: "bt_connect", name: name })) toast(name ? "連線中…手機的聲音會改從電腦出來" : "已中斷藍牙");
+  };
   var bannerSource = "airplay";
   $("ap-banner-btn").onclick = function () { addLive(bannerSource, false); };
   var JOB = { queued: "排隊中", running: "處理中", done: "完成，已換成伴奏", failed: "失敗" };
@@ -547,9 +554,15 @@ li .art { width:58px; height:50px; }
     $("ap-panel").hidden = !!bt.supported && !ap.enabled;
     var bs = $("bt-state");
     if (!bt.enabled) { bs.textContent = "點歌台還沒打開藍牙接收（聲音設定 → 歌庫沒有的歌）。"; bs.className = "small state-warn"; }
+    else if (bt.notice) { bs.textContent = bt.notice; bs.className = "small state-warn"; }
     else if (bt.connected) { bs.textContent = "已連線：" + bt.connected; bs.className = "small state-on"; }
     else if (bt.error) { bs.textContent = bt.error; bs.className = "small state-warn"; }
-    else { bs.textContent = "已就緒，可以配對的手機：" + (bt.phones || []).join("、"); bs.className = "small state-on"; }
+    else { bs.textContent = "已就緒，按自己手機的名字連線："; bs.className = "small state-on"; }
+    $("bt-phones").innerHTML = !bt.enabled ? "" : (bt.phones || []).map(function (p) {
+      return p === bt.connected
+        ? '<button class="btn soft" data-bt="">中斷「' + esc(p) + '」</button>'
+        : '<button class="btn soft" data-bt="' + esc(p) + '">連線「' + esc(p) + '」</button>';
+    }).join("");
     $("bt-add").disabled = !bt.enabled;
     if (bt.waiting && s.live !== "bluetooth") {
       bannerSource = "bluetooth";

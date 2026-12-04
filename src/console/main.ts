@@ -17,7 +17,7 @@ interface SongPub {
 interface Airplay { enabled: boolean; running: boolean; error: string; name: string; title: string; artist: string; waiting: boolean }
 interface Bluetooth {
   supported: boolean; enabled: boolean; error: string; phones: string[]; connected: string | null;
-  waiting: boolean; cable: string; default_out: string; route_ok: boolean;
+  waiting: boolean; cable: string; default_out: string; route_ok: boolean; notice: string;
 }
 interface Job { id: number; song_id: string; title: string; status: "queued" | "running" | "done" | "failed"; progress: number; error: string }
 interface Item { qid: number; singer: string; from: string; song: SongPub | null }
@@ -398,9 +398,14 @@ function renderBluetooth(s: State, prev: State | null) {
   if (!bt.enabled) text = "手機在 Windows 配對過這台電腦後，就能把它當藍牙喇叭播歌，聲音進 Kara。需要免費的 VB-Cable（見 README）。";
   else if (!bt.cable) { text = "還沒裝 VB-Cable：藍牙的聲音進不了 Kara。到 vb-audio.com/Cable 下載安裝後重開 Kara。"; warn = true; }
   else if (!bt.route_ok) { text = `Windows 的預設輸出現在是「${bt.default_out || "未知"}」，請改成「CABLE Input」（Windows 設定 → 系統 → 音效 → 輸出），否則手機的歌會直接從那裡出聲。`; warn = true; }
-  else if (bt.connected) text = `已連線：${bt.connected}`;
+  else if (bt.notice) { text = bt.notice; warn = true; }
+  else if (bt.connected) text = `已連線：${bt.connected}。手機播什麼，這裡就收什麼。`;
   else if (bt.error) { text = bt.error; warn = !bt.error.startsWith("還沒有配對"); }
-  else text = `已就緒。配對過的手機：${bt.phones.join("、")}`;
+  else text = "按手機的名字連線（連線後手機的聲音會改從這台電腦出來）：";
+  // One button per paired phone: connecting pulls that phone's audio here.
+  $("bt-phones").innerHTML = !bt.enabled ? "" : bt.phones.map((p) => p === bt.connected
+    ? `<button data-bt="">中斷「${esc(p)}」</button>`
+    : `<button data-bt="${esc(p)}">連線「${esc(p)}」</button>`).join("");
   info.textContent = text;
   info.classList.toggle("error", warn);
   if (bt.waiting && !prev?.bluetooth.waiting) toast(`${bt.connected ?? "手機"} 用藍牙連上了，按上方按鈕插播`);
@@ -474,6 +479,10 @@ function addLive(source: "airplay" | "device" | "bluetooth") {
 }
 $("bt-on").addEventListener("change", (e) => send({ cmd: "bluetooth", on: (e.target as HTMLInputElement).checked }));
 $("btn-live-bt").onclick = () => addLive("bluetooth");
+$("bt-phones").addEventListener("click", (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>("[data-bt]");
+  if (b) send({ cmd: "bt_connect", name: b.dataset.bt ?? "" }).then(() => toast(b.dataset.bt ? "連線中…" : "已中斷藍牙"));
+});
 $("btn-live-airplay").onclick = () => addLive("airplay");
 $("btn-live-device").onclick = () => addLive("device");
 $("btn-airplay-wait").onclick = () => addLive($("btn-airplay-wait").dataset.source === "bluetooth" ? "bluetooth" : "airplay");
