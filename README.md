@@ -1,14 +1,46 @@
 # Kara：家用 KTV（M1 骨架）
 
-一台 Mac（之後也支援 Windows）同時做三件事：
+一台 Windows 電腦（主機：RTX 4060 遊戲筆電 + Yamaha URX22C，走 ASIO）同時做三件事。Mac 也能跑，但不是主要目標：
 
-- **點歌台**（Mac 螢幕）：首頁大卡片（推薦、歌手、全部歌曲、最近唱過、收藏、掃碼點歌）進到二級頁面，右邊是已點歌曲，底部固定播放列。整個畫面一頁放得下，歌多時用翻頁，不會捲動。
+- **點歌台**（筆電螢幕）：首頁大卡片（推薦、歌手、全部歌曲、最近唱過、收藏、掃碼點歌）進到二級頁面，右邊是已點歌曲，底部固定播放列。整個畫面一頁放得下，歌多時用翻頁，不會捲動。
 - **電視**（HDMI 外接螢幕）：自動全螢幕。有 MV 就靜音播 MV 並跟著伴奏對時，沒有就放動態背景；下方是大字逐字歌詞和下一句，前奏有倒數，開頭顯示歌名，最後 10 秒預告下一首。沒有任何按鈕。
-- **手機點歌**：手機和 Mac 連同一個 Wi-Fi，掃控制台上的 QR Code 就能點歌、插播、排序、切歌、暫停、調伴奏音量。控制台和所有手機同時可用、即時同步。
+- **手機點歌**：手機和電腦連同一個 Wi-Fi，掃控制台上的 QR Code 就能點歌、插播、排序、切歌、暫停、調伴奏音量。控制台和所有手機同時可用、即時同步。
 
-技術：Tauri 2（網頁 UI）+ C++17 音訊引擎（RtAudio，Mac 用 Core Audio，48 kHz / 128 frames）+ Rust 內建區網伺服器（axum + WebSocket）。
+技術：Tauri 2（網頁 UI）+ C++17 音訊引擎（RtAudio；Windows 用 ASIO，WASAPI 備援；Mac 用 Core Audio；48 kHz / 128 frames）+ Rust 內建區網伺服器（axum + WebSocket）。
 
-## 在 Mac 上跑起來
+## 在 Windows 上安裝
+
+### 方法 1：下載安裝檔（不用裝開發工具）
+
+每次推上 GitHub，Actions 會自動編一個安裝檔：
+
+1. 到 GitHub 專案的 **Actions → Windows build**，點最新一次成功（綠勾）的執行。
+2. 最下面 **Artifacts** 下載 `Kara-Windows`，解壓縮得到 `Kara_0.1.0_x64-setup.exe`，執行安裝。
+3. 安裝檔沒有數位簽章，Windows 會跳「Windows 已保護您的電腦」：按「其他資訊 → 仍要執行」。
+4. 第一次開 Kara，Windows 防火牆會問是否允許：勾「私人網路」並允許，否則手機連不上。
+
+### 方法 2：從原始碼跑（開發用）
+
+需要先裝（只要裝一次）：[Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)（勾「使用 C++ 的桌面開發」）、[Rust](https://rustup.rs)、[Node.js](https://nodejs.org) 18 以上、Git。然後在 PowerShell：
+
+```powershell
+git clone https://github.com/Kenneth0416/kara.git
+cd kara
+npm install
+npm run tauri dev
+```
+
+### 音訊設定（第一次）
+
+1. 裝好 Yamaha 的 **Yamaha Steinberg USB Driver**（URX22C 的 ASIO 驅動）。
+2. 筆電插電，Windows「設定 → 系統 → 電源」選「最佳效能」。用電池時 CPU 會降頻，容易爆音。
+3. Kara 的「聲音設定」：驅動選「ASIO · 建議」，裝置選「Yamaha Steinberg USB ASIO」，按「開啟裝置」。第一次會自動選好並開啟。
+4. ASIO 的緩衝大小由 Yamaha 驅動決定：開啟後按「ASIO 設定」打開驅動的設定視窗，先試 128（或「Low Latency」），爆音再改大。改完按一次「開啟裝置」重新開啟。
+5. 聲音設定會顯示「ASIO · 2.7 ms · 驅動回報 x ms · 2 路輸入 · xrun 0」。xrun 一直增加就是緩衝太小。
+
+ASIO 不能用時（例如驅動沒裝）可以選「WASAPI」：經過 Windows 混音器，延遲較高，只當備援。WASAPI 下 Kara 會自動把 URX22C 的錄音端點（「Line (…)」）配給麥克風電平。
+
+## 在 Mac 上跑起來（次要）
 
 需要先裝（只要裝一次）：
 
@@ -35,21 +67,23 @@ npm run tauri dev
 
 ## M1 測試清單
 
-1. **音訊**：「音訊裝置」選 URX22C、緩衝 128，按「開啟」。上方應顯示「48 kHz · 128（2.7 ms）」。
+1. **音訊**：「聲音設定」驅動選 ASIO、裝置選「Yamaha Steinberg USB ASIO」，按「開啟裝置」。上方應顯示「48 kHz · 128」。
 2. **伴奏**：點「夜車」，喇叭應該出聲。底部進度條會走。
 3. **麥克風**：對 3310UH 講話，MIC 1 / MIC 2 電平會動。
 4. **延遲**：把一支麥克風靠近 MR5BT，按「量測延遲」，記下「來回延遲 xx ms」。
-5. **電視**：接上 HDMI（延伸桌面，不要鏡像）。2 秒內電視自動全螢幕，看到背景和逐字歌詞。拔掉再插回也應自動回來。沒接電視時勾「沒接電視時用視窗預覽」可在 Mac 上看電視畫面。
+5. **電視**：接上 HDMI，Windows 按 `Win + P` 選「延伸」（不要「重複」）。2 秒內電視自動全螢幕，看到背景和逐字歌詞。拔掉再插回也應自動回來。沒接電視時勾「沒接電視時用視窗預覽」可在筆電上看電視畫面。
 6. **手機點歌**：手機連同一個 Wi-Fi，掃控制台的 QR Code。用兩支手機和控制台同時點歌、插播、調順序、切歌，三邊應該一兩百毫秒內同步。
-7. **自己的歌**：按「聲音設定」，在「歌庫」填資料夾路徑（預設 `~/Music/Kara`），按「掃描」。格式見下面「歌庫格式」。
+7. **自己的歌**：按「聲音設定」，在「歌庫」填資料夾路徑（預設 `%USERPROFILE%\Music\Kara`，Mac 是 `~/Music/Kara`），按「掃描」。格式見下面「歌庫格式」。
 
-請把結果回報給我，並附上狀態檔 `session.json`（路徑寫在「聲音設定」最下面；Mac 上通常是 `~/Library/Application Support/app.kara.ktv/session.json`）：
+請把結果回報給我，並附上狀態檔 `session.json`（路徑寫在「聲音設定」最下面；Windows 通常是 `%APPDATA%\app.kara.ktv\session.json`）：
 
 ```
-裝置名稱顯示：
+驅動 / 裝置名稱顯示：
 開啟結果（成功 / 錯誤訊息）：
-緩衝 128 時 xrun 數：
-來回延遲：____ ms（緩衝 64：____ ms）
+Yamaha 驅動設定的緩衝：____，Kara 顯示：____ ms，驅動回報：____ ms
+唱 5 分鐘後 xrun 數：
+來回延遲：____ ms（ASIO 緩衝 64：____ ms）
+WASAPI 備援能出聲：可以 / 不行
 電視自動全螢幕：可以 / 不行（說明）
 手機連線：可以 / 不行（手機型號）
 ```
@@ -76,7 +110,17 @@ MV 建議用 H.264 的 MP4。電視放不了的影片會自動改用動態背景
 - 點歌台的歌曲封面滑過去也有「去人聲」按鈕，舊歌也能做。進度在手機「加歌」分頁和點歌台「聲音設定」裡看得到。
 - 自己放進歌庫的歌也適用同樣規則：`X.mp3` 旁邊有 `X (伴奏).wav` 就會播伴奏。UltraStar 歌包沒寫 `#INSTRUMENTAL` 時也會找這個檔。
 
-**AI 去人聲（demucs）安裝**：Kara 呼叫外部的 `demucs` 指令，要先裝一次（約 2 GB）。2017 Intel Mac 上 PyTorch 最後一版是 2.2.2，要用 Python 3.11：
+**AI 去人聲（demucs）安裝，Windows + NVIDIA 顯示卡**：Kara 呼叫外部的 `demucs` 指令，要先裝一次（含 CUDA 版 PyTorch，約 5 GB）。在 Kara 資料夾開 PowerShell：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-demucs.ps1
+```
+
+腳本會用 winget 裝 Python 3.12（如果沒有）、在 `%USERPROFILE%\kara-demucs` 建虛擬環境、裝 CUDA 版 PyTorch 和 demucs，最後印出「GPU: NVIDIA GeForce RTX 4060 …」。印出「none」代表 PyTorch 抓不到顯示卡，請更新 NVIDIA 驅動再跑一次。用安裝檔裝 Kara 的話，這個腳本也可以單獨從 GitHub 下載來跑。
+
+抓到顯示卡時，Kara 自動改用品質較好的 `htdemucs_ft`（4 個模型合併，運算量約 4 倍，第一次會下載約 320 MB），並在「聲音設定 → AI 去人聲」顯示用的是哪張顯示卡。沒有顯示卡時用 `htdemucs`。想自己指定可設環境變數 `KARA_DEMUCS_MODEL`（例如 `htdemucs`），或 `KARA_DEMUCS_DEVICE=cpu` 強制用 CPU。去人聲在背景跑，不影響唱歌的音訊（音訊執行緒不碰顯示卡），但建議別在唱歌時大量上傳。
+
+**Mac（舊方法）**：2017 Intel Mac 上 PyTorch 最後一版是 2.2.2，要用 Python 3.11：
 
 ```bash
 brew install python@3.11
@@ -87,7 +131,30 @@ python3.11 -m venv ~/kara-demucs
 
 Kara 會自動找 `~/kara-demucs/bin/demucs`（Windows：`~/kara-demucs/Scripts/demucs.exe`）、PATH，或環境變數 `KARA_DEMUCS` 指定的路徑，裝好不用重開。第一次執行會下載 HTDemucs 模型（約 80 MB）。在 2017 MacBook Pro 上用 CPU 跑，一首 4 分鐘的歌估計要幾分鐘（還沒實測），期間電腦會比較忙，建議別在唱歌時做。
 
-### 2. iPhone 用 AirPlay 直接播（臨時歌曲）
+### 2. 手機用藍牙直接播（Windows，臨時歌曲）
+
+Windows 10 2004 以後可以當藍牙喇叭（系統的 AudioPlaybackConnection 功能），Kara 已經內建，不用另外裝 App。iPhone 和 Android 都可以。
+
+只要設定一次：
+
+1. 安裝免費的 [VB-Cable](https://vb-audio.com/Cable/)（解壓後以系統管理員執行 `VBCABLE_Setup_x64.exe`，裝完重開機）。
+2. Windows「設定 → 系統 → 音效 → 輸出」選 **CABLE Input**。這樣手機的歌不會直接從喇叭出來，而是進 Kara，用 Kara 的音量滑桿、走同一條 ASIO 輸出。（Kara 自己走 ASIO，不受這個設定影響。）
+3. Windows「設定 → 藍牙與裝置 → 新增裝置」配對手機。
+4. Kara「聲音設定 → 歌庫沒有的歌」勾「開啟藍牙接收」。下面會顯示配對過的手機；VB-Cable 沒裝或預設輸出不對時會用紅字提醒。
+
+之後：在點歌台或手機點歌頁的「加歌」分頁，按自己手機的名字「連線」，手機的聲音就改從電腦出來，播手機裡任何 App 的歌都行。按「中斷」或在手機上關藍牙就結束。
+
+- 只有按了「連線」才會連，不會自動搶走在場其他人已配對手機的聲音（Windows 的 AudioPlaybackConnection 要電腦這邊主動開啟連線才會有聲音）。
+
+- 沒在唱歌時，手機一連上就直接播。
+- 正在唱別首時不會打斷：點歌台上方和手機會出現「藍牙來歌 · 插播」。
+- 手機斷開藍牙或按「切歌」就結束。電視顯示「(手機名) 藍牙播放」，沒有歌詞。
+- 藍牙本身有約 0.2 秒延遲，只影響按播放到出聲，不影響麥克風。
+- 注意：預設輸出改成 CABLE Input 之後，Windows 的其他聲音（例如瀏覽器）也會進 Kara，只有在播藍牙臨時歌曲時才聽得到。
+
+### 3. iPhone 用 AirPlay 直接播（只有 Mac）
+
+shairport-sync 不能在 Windows 上跑，所以 Windows 版用上面的藍牙取代 AirPlay，點歌台和手機上的 AirPlay 選項會自動藏起來。
 
 Mac 本身不能當藍牙喇叭收手機的音樂，所以 Mac 上用 AirPlay。Apple 內建的「AirPlay 接收器」只支援 2018 年以後的 Mac，Kara 改用開源的 [shairport-sync](https://github.com/mikebrady/shairport-sync)（MIT 授權，獨立程式，不編進 Kara），聲音直接進 Kara 引擎，不用裝 BlackHole 之類的虛擬音效卡。
 
@@ -105,18 +172,18 @@ brew install shairport-sync     # Intel Mac 會從原始碼編譯，要等一陣
 - 用 5100 埠（避開 macOS 內建 AirPlay 接收器的 5000/7000），可用 `KARA_AIRPLAY_PORT` 改。macOS 問是否允許連入連線時請允許。
 - Android 手機沒有 AirPlay，請用上傳，或第 3 種。
 
-### 3. 外部音源裝置（藍牙接收器、線路輸入、Windows 藍牙）
+### 4. 外部音源裝置（藍牙接收器、線路輸入）
 
 點歌台「聲音設定 → 外部音源裝置」選一個輸入，之後「插播外部音源」就把它當成一首歌播。
 
 - **Mac**：接一個藍牙音訊接收器（輸出接到 USB 音效卡）或任何有輸入的裝置。URX22C 的兩路輸入是給麥克風的，不建議拿來接手機。
-- **Windows 10 2004 以後**：Windows 可以當藍牙喇叭（系統的 AudioPlaybackConnection 功能，用開源的 AudioPlaybackConnector 或 Microsoft Store 上同類 App 開啟，手機配對後選這台電腦）。手機的聲音會從 Windows 的預設輸出出來，所以把預設輸出設成 [VB-Cable](https://vb-audio.com/Cable/)（免費），在 Kara 選「CABLE Output」。Windows 上也可以直接選一個輸出裝置，Kara 會錄它正在放的聲音（WASAPI loopback），但不能選 Kara 自己出聲的那個裝置。
+- **Windows**：外部音源一律走 WASAPI（主音訊用 ASIO 也一樣）。可以選任何輸入，或直接選一個輸出裝置，Kara 會錄它正在放的聲音（WASAPI loopback）。手機藍牙請用上面第 2 種。
 - 不同裝置的時鐘不同步，Kara 會保持約 100 ms 緩衝並微調取樣率（±0.5%，聽不出來）。「聲音設定」會顯示緩衝和斷音次數。
 
 ### 尚未支援
 
 - 錄音和 Ducker：Kara 目前還沒有錄音功能，Ducker 由 URX22C 硬體處理；臨時歌曲走和伴奏同一條路，之後加上錄音時會一起錄到。
-- 以上三種在 Linux 雲端環境用模擬程式測過（假的 shairport-sync 和 demucs），還沒在真的 Mac、iPhone、Windows 上試。
+- 以上在 Linux 雲端環境用模擬程式測過（假的 shairport-sync、demucs、藍牙連線），Windows 版有在 GitHub Actions 上編譯，還沒在真的 Windows、iPhone 上試。
 
 ## 介面風格
 
@@ -131,7 +198,8 @@ brew install shairport-sync     # Intel Mac 會從原始碼編譯，要等一陣
 ## 手機連不上時
 
 - 確認手機不是用行動網路，也不是連「訪客 Wi-Fi」（很多路由器會隔離訪客裝置）。
-- 「系統設定 → 網路 → 防火牆」若開著，允許 Kara（或開發時的終端機）接受連入連線。
+- Windows：第一次開 Kara 時防火牆問的要勾「私人網路」。如果當時按了取消，到「Windows 安全性 → 防火牆與網路保護 → 允許應用程式通過防火牆」把 Kara 的「私人」打勾。家裡 Wi-Fi 的網路設定檔要是「私人」，不是「公用」。
+- Mac：「系統設定 → 網路 → 防火牆」若開著，允許 Kara（或開發時的終端機）接受連入連線。
 - 控制台顯示的網址（例如 `http://192.168.1.23:8765/?k=xxxxxx`）可以直接在手機瀏覽器輸入。
 - `?k=` 是房間代碼，每次啟動 App 都會換一個，沒有代碼的人不能點歌。
 
@@ -145,8 +213,13 @@ src-tauri/
   src/library.rs     歌庫掃描、UltraStar 歌譜解析
   src/media.rs       音訊解碼（symphonia：MP3、M4A、FLAC、WAV、OGG）
   src/server.rs      手機點歌伺服器（HTTP + WebSocket + QR Code + 上傳）
-  src/airplay.rs     AirPlay 接收（啟動 shairport-sync，讀它的 PCM 和歌名）
-  src/separate.rs    AI 去人聲工作佇列（呼叫 demucs）
+  src/airplay.rs     AirPlay 接收（Mac：啟動 shairport-sync，讀它的 PCM 和歌名）
+  src/bluetooth.rs   藍牙接收（Windows：AudioPlaybackConnection，聲音經 VB-Cable 進引擎）
+  src/separate.rs    AI 去人聲工作佇列（呼叫 demucs，偵測 CUDA 顯示卡）
+scripts/
+  install-demucs.ps1 Windows 一鍵安裝 demucs（CUDA）
+.github/workflows/
+  windows.yml        每次推送自動編 Windows 安裝檔
   src/phone.html     手機點歌頁（內嵌進 App）
   src/lib.rs         Tauri 指令、電視視窗自動偵測與全螢幕
 src/
@@ -158,15 +231,15 @@ src/
 
 測試：`npm test`（歌詞解析）、`cd src-tauri && cargo test --lib`（點歌佇列）。
 
-除錯用環境變數：`KARA_MUSIC_DIR`（歌曲資料夾）、`KARA_TV_PREVIEW=1`（啟動就開電視預覽）、`KARA_ROOM_KEY`（固定房間代碼）、`KARA_SHAIRPORT`、`KARA_DEMUCS`（指定程式路徑）、`KARA_AIRPLAY_PORT`。
+除錯用環境變數：`KARA_MUSIC_DIR`（歌曲資料夾）、`KARA_TV_PREVIEW=1`（啟動就開電視預覽）、`KARA_ROOM_KEY`（固定房間代碼）、`KARA_SHAIRPORT`、`KARA_DEMUCS`（指定程式路徑）、`KARA_DEMUCS_MODEL`、`KARA_DEMUCS_DEVICE=cpu`、`KARA_AIRPLAY_PORT`。
 
 ## 目前還沒做（之後的里程碑）
 
 - 升降 Key（signalsmith-stretch）。（AI 去人聲已加入，見「歌庫沒有的歌」。）
 - 娛樂評分：引擎上做即時音高偵測，對照 UltraStar 音高（沒有歌譜時用去人聲後的人聲音軌抽旋律）。分數只在電視上短暫顯示。
 - 音訊介面熱插拔（拔掉 URX22C 後自動等它回來）。
-- Windows 版用 ASIO（目前 Windows 編譯走 WASAPI）。
-- 打包成 .app / .dmg。
+- ASIO 驅動要求重設時（在驅動設定裡改了緩衝或取樣率）自動重新開啟；目前要手動按「開啟裝置」。
+- 安裝檔數位簽章、自動更新。Mac 的 .app / .dmg。
 
 ## 設計參考
 
@@ -174,6 +247,6 @@ src/
 
 ## 第三方授權
 
-RtAudio（MIT 風格，`src-tauri/engine/third_party/rtaudio/LICENSE`）、dr_wav（public domain / MIT-0）、symphonia（MPL-2.0，未修改，以套件形式使用）。
+RtAudio（MIT 風格，`src-tauri/engine/third_party/rtaudio/LICENSE`）、Steinberg ASIO SDK 介面檔（`src-tauri/engine/third_party/rtaudio/asio/`，隨 RtAudio 6.0.1 附帶的版本；ASIO 是 Steinberg Media Technologies GmbH 的商標。Steinberg 對 ASIO SDK 有自己的授權條款，自用沒問題；如果之後要公開散佈 Kara，要先確認 ASIO SDK 的授權）、dr_wav（public domain / MIT-0）、symphonia（MPL-2.0，未修改，以套件形式使用）。
 
-選用的外部程式（使用者自己安裝，Kara 只是執行它們，不隨附）：shairport-sync（MIT）、demucs（MIT）與 PyTorch（BSD）。
+選用的外部程式（使用者自己安裝，Kara 只是執行它們，不隨附）：shairport-sync（MIT）、demucs（MIT）與 PyTorch（BSD）、VB-Cable（VB-Audio 的捐贈軟體）。

@@ -35,15 +35,22 @@ pub mod ffi {
         live_level: f32,
         live_underruns: u32,
         live_device: bool,
+        /// Audio API of the main stream: "asio", "wasapi", "core", "alsa".
+        api: String,
+        /// Capture endpoint used for the mics when it differs from the output (WASAPI).
+        input_name: String,
     }
 
     unsafe extern "C++" {
         include!("engine.h");
         type Engine;
         fn new_engine() -> UniquePtr<Engine>;
-        fn list_devices(self: Pin<&mut Engine>) -> Vec<DeviceInfo>;
-        fn open(self: Pin<&mut Engine>, device_id: u32, sample_rate: u32, buffer_frames: u32) -> String;
+        fn apis(self: Pin<&mut Engine>) -> Vec<String>;
+        fn system_api(self: Pin<&mut Engine>) -> String;
+        fn list_devices(self: Pin<&mut Engine>, api: &str) -> Vec<DeviceInfo>;
+        fn open(self: Pin<&mut Engine>, api: &str, device_id: u32, sample_rate: u32, buffer_frames: u32) -> String;
         fn close(self: Pin<&mut Engine>);
+        fn control_panel(self: Pin<&mut Engine>) -> String;
         fn load_pcm(self: Pin<&mut Engine>, data: &[f32], channels: u32, rate: u32) -> String;
         fn load_demo(self: Pin<&mut Engine>, variant: u32);
         fn play(self: Pin<&mut Engine>);

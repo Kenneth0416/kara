@@ -308,7 +308,14 @@ li .art { width:58px; height:50px; }
         <h3><svg viewBox="0 0 24 24"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg>AI 去人聲</h3>
         <ul class="jobs" id="jobs"></ul>
       </div>
-      <div class="panel">
+      <div class="panel" id="bt-panel" hidden>
+        <h3><svg viewBox="0 0 24 24"><path d="M7 7l10 10-5 5V2l5 5L7 17"/></svg>用藍牙直接播（iPhone／Android）</h3>
+        <p id="bt-help">第一次先在電腦的 Windows 藍牙設定配對這支手機。之後按下面自己手機的名字連線，再播手機裡的歌。音量跟伴奏一樣用上面的滑桿調。</p>
+        <p id="bt-state" class="small"></p>
+        <div id="bt-phones"></div>
+        <button class="btn soft" id="bt-add">插播藍牙臨時歌曲</button>
+      </div>
+      <div class="panel" id="ap-panel">
         <h3><svg viewBox="0 0 24 24"><path d="M5 17l7-7 7 7z" class="fill"/><path d="M4 4h16v10"/></svg>用 AirPlay 直接播（iPhone）</h3>
         <p id="ap-help">打開控制中心 → 音樂卡片右上角的 AirPlay 圖示 → 選「Kara KTV」，再播手機裡的歌。音量跟伴奏一樣用上面的滑桿調。</p>
         <p id="ap-state" class="small"></p>
@@ -516,12 +523,20 @@ li .art { width:58px; height:50px; }
     var name = $("name").value.trim();
     if (send({ cmd: "add_live", source: source, singer: name, front: true })) {
       if (now && state && state.now) send({ cmd: "skip" });
-      toast(source === "airplay" ? "已插播 AirPlay" : "已插播外部音源");
+      toast(source === "airplay" ? "已插播 AirPlay" : source === "bluetooth" ? "已插播藍牙" : "已插播外部音源");
     }
   }
   $("ap-add").onclick = function () { addLive("airplay", false); };
   $("dev-add").onclick = function () { addLive("device", false); };
-  $("ap-banner-btn").onclick = function () { addLive("airplay", false); };
+  $("bt-add").onclick = function () { addLive("bluetooth", false); };
+  $("bt-phones").onclick = function (e) {
+    var b = e.target.closest ? e.target.closest("[data-bt]") : null;
+    if (!b) return;
+    var name = b.getAttribute("data-bt");
+    if (send({ cmd: "bt_connect", name: name })) toast(name ? "連線中…手機的聲音會改從電腦出來" : "已中斷藍牙");
+  };
+  var bannerSource = "airplay";
+  $("ap-banner-btn").onclick = function () { addLive(bannerSource, false); };
   var JOB = { queued: "排隊中", running: "處理中", done: "完成，已換成伴奏", failed: "失敗" };
   function renderMore(s) {
     var ap = s.airplay || {};
@@ -533,8 +548,31 @@ li .art { width:58px; height:50px; }
     $("dev-panel").hidden = !s.live_device;
     $("dev-help").textContent = s.live_device ? "手機用藍牙或線接到「" + s.live_device + "」，按下面插播。播完在已點歌曲按切歌結束。" : "";
     var playingAirplay = s.live === "airplay";
-    $("ap-banner").hidden = !ap.waiting || playingAirplay;
-    $("ap-banner-text").textContent = "有人在用 AirPlay 播" + (ap.title ? "「" + ap.title + "」" : "歌");
+    var bt = s.bluetooth || {};
+    // A Windows host receives Bluetooth instead of AirPlay.
+    $("bt-panel").hidden = !bt.supported;
+    $("ap-panel").hidden = !!bt.supported && !ap.enabled;
+    var bs = $("bt-state");
+    if (!bt.enabled) { bs.textContent = "點歌台還沒打開藍牙接收（聲音設定 → 歌庫沒有的歌）。"; bs.className = "small state-warn"; }
+    else if (bt.notice) { bs.textContent = bt.notice; bs.className = "small state-warn"; }
+    else if (bt.connected) { bs.textContent = "已連線：" + bt.connected; bs.className = "small state-on"; }
+    else if (bt.error) { bs.textContent = bt.error; bs.className = "small state-warn"; }
+    else { bs.textContent = "已就緒，按自己手機的名字連線："; bs.className = "small state-on"; }
+    $("bt-phones").innerHTML = !bt.enabled ? "" : (bt.phones || []).map(function (p) {
+      return p === bt.connected
+        ? '<button class="btn soft" data-bt="">中斷「' + esc(p) + '」</button>'
+        : '<button class="btn soft" data-bt="' + esc(p) + '">連線「' + esc(p) + '」</button>';
+    }).join("");
+    $("bt-add").disabled = !bt.enabled;
+    if (bt.waiting && s.live !== "bluetooth") {
+      bannerSource = "bluetooth";
+      $("ap-banner").hidden = false;
+      $("ap-banner-text").textContent = (bt.connected || "有手機") + " 用藍牙連上了";
+    } else {
+      bannerSource = "airplay";
+      $("ap-banner").hidden = !ap.waiting || playingAirplay;
+      $("ap-banner-text").textContent = "有人在用 AirPlay 播" + (ap.title ? "「" + ap.title + "」" : "歌");
+    }
     var jobs = (s.jobs || []).slice().reverse();
     $("jobs-panel").hidden = !jobs.length;
     $("jobs").innerHTML = jobs.map(function (j) {

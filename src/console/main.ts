@@ -15,19 +15,24 @@ interface SongPub {
   cover: boolean; video: boolean; instrumental: boolean; pitch: boolean; fav: boolean; live?: boolean;
 }
 interface Airplay { enabled: boolean; running: boolean; error: string; name: string; title: string; artist: string; waiting: boolean }
+interface Bluetooth {
+  supported: boolean; enabled: boolean; error: string; phones: string[]; connected: string | null;
+  waiting: boolean; cable: string; default_out: string; route_ok: boolean; notice: string;
+}
 interface Job { id: number; song_id: string; title: string; status: "queued" | "running" | "done" | "failed"; progress: number; error: string }
 interface Item { qid: number; singer: string; from: string; song: SongPub | null }
 interface State {
   now: Item | null; queue: Item[]; playing: boolean; loading: boolean; load_error: string; gain: number;
   phones: number; library_size: number; favorites: number; music_dir: string | null; audio_open: boolean;
-  theme: string; live: string | null; airplay: Airplay; live_device: string | null; live_channel: number;
-  jobs: Job[]; separator: string | null; upload_ok: boolean;
+  theme: string; live: string | null; airplay: Airplay; bluetooth: Bluetooth; live_device: string | null; live_channel: number;
+  jobs: Job[]; separator: string | null; separator_gpu: string | null; upload_ok: boolean;
 }
 interface Status {
   open: boolean; playing: boolean; position: number; duration: number; sample_rate: number;
   buffer_frames: number; stream_latency: number; in_channels: number; level1: number; level2: number;
   latency_state: number; latency_ms: number; xruns: number;
   live: boolean; live_fill_ms: number; live_level: number; live_underruns: number; live_device: boolean;
+  api: string; input_name: string;
 }
 interface Device { id: number; name: string; inputs: number; outputs: number; default_out: boolean }
 interface PhoneInfo { ok: boolean; url: string; qr_svg: string; error: string; local_base: string; key: string }
@@ -376,7 +381,38 @@ function renderState(s: State) {
 // ---------- songs not in the library ----------
 
 const JOB_TEXT = { queued: "排隊中", running: "處理中", done: "完成，已換成伴奏", failed: "失敗" };
+function renderBluetooth(s: State, prev: State | null) {
+  const bt = s.bluetooth;
+  $("bt-box").hidden = !bt.supported;
+  $("btn-live-bt").hidden = !bt.supported;
+  // On Windows there is no shairport-sync: hide AirPlay unless someone turned it on anyway.
+  $("airplay-box").hidden = bt.supported && !s.airplay.enabled;
+  $("btn-live-airplay").hidden = bt.supported && !s.airplay.enabled;
+  if (!bt.supported) return;
+  const on = $<HTMLInputElement>("bt-on");
+  if (document.activeElement !== on) on.checked = bt.enabled;
+  $("btn-live-bt").toggleAttribute("disabled", !bt.enabled);
+  const info = $("bt-info");
+  let warn = false;
+  let text: string;
+  if (!bt.enabled) text = "手機在 Windows 配對過這台電腦後，就能把它當藍牙喇叭播歌，聲音進 Kara。需要免費的 VB-Cable（見 README）。";
+  else if (!bt.cable) { text = "還沒裝 VB-Cable：藍牙的聲音進不了 Kara。到 vb-audio.com/Cable 下載安裝後重開 Kara。"; warn = true; }
+  else if (!bt.route_ok) { text = `Windows 的預設輸出現在是「${bt.default_out || "未知"}」，請改成「CABLE Input」（Windows 設定 → 系統 → 音效 → 輸出），否則手機的歌會直接從那裡出聲。`; warn = true; }
+  else if (bt.notice) { text = bt.notice; warn = true; }
+  else if (bt.connected) text = `已連線：${bt.connected}。手機播什麼，這裡就收什麼。`;
+  else if (bt.error) { text = bt.error; warn = !bt.error.startsWith("還沒有配對"); }
+  else text = "按手機的名字連線（連線後手機的聲音會改從這台電腦出來）：";
+  // One button per paired phone: connecting pulls that phone's audio here.
+  $("bt-phones").innerHTML = !bt.enabled ? "" : bt.phones.map((p) => p === bt.connected
+    ? `<button data-bt="">中斷「${esc(p)}」</button>`
+    : `<button data-bt="${esc(p)}">連線「${esc(p)}」</button>`).join("");
+  info.textContent = text;
+  info.classList.toggle("error", warn);
+  if (bt.waiting && !prev?.bluetooth.waiting) toast(`${bt.connected ?? "手機"} 用藍牙連上了，按上方按鈕插播`);
+}
+
 function renderLive(s: State, prev: State | null) {
+  renderBluetooth(s, prev);
   const ap = s.airplay;
   const on = $<HTMLInputElement>("airplay-on");
   if (document.activeElement !== on) on.checked = ap.enabled;
@@ -386,10 +422,13 @@ function renderLive(s: State, prev: State | null) {
   $("btn-live-airplay").toggleAttribute("disabled", !ap.enabled);
   $("btn-live-device").toggleAttribute("disabled", !s.live_device);
   const wait = $("btn-airplay-wait");
-  wait.hidden = !ap.waiting || s.live === "airplay";
-  $("airplay-wait-text").textContent = `AirPlay 來歌${ap.title ? `：${ap.title}` : ""} · 插播`;
+  const btWait = s.bluetooth.waiting && s.live !== "bluetooth";
+  wait.hidden = !btWait && (!ap.waiting || s.live === "airplay");
+  wait.dataset.source = btWait ? "bluetooth" : "airplay";
+  $("airplay-wait-text").textContent = btWait ? `藍牙來歌：${s.bluetooth.connected ?? "手機"} · 插播`
+    : `AirPlay 來歌${ap.title ? `：${ap.title}` : ""} · 插播`;
   if (ap.waiting && !prev?.airplay.waiting && s.live !== "airplay") toast("有手機在 AirPlay 播歌，按上方按鈕插播");
-  $("sep-info").textContent = s.separator ? `已找到 demucs（${s.separator}）。歌曲封面上按「去人聲」，或從手機上傳。`
+  $("sep-info").textContent = s.separator ? `已找到 demucs，${s.separator_gpu ? `用顯示卡 ${s.separator_gpu}（高品質模型 htdemucs_ft）` : "用 CPU（較慢）"}。歌曲封面上按「去人聲」，或從手機上傳。`
     : "還沒裝 demucs，去人聲會失敗。安裝方法見 README「AI 去人聲」。";
   $("jobs").innerHTML = s.jobs.slice().reverse().map((j) => `
     <li><b>${esc(j.title)}</b><span class="${j.status === "failed" ? "warn" : "muted"}">${JOB_TEXT[j.status]}${
@@ -434,12 +473,19 @@ $("live-device").addEventListener("change", () => {
 $("live-channel").addEventListener("change", () =>
   send({ cmd: "live_device", name: $<HTMLSelectElement>("live-device").value, channel: +$<HTMLSelectElement>("live-channel").value }));
 $("airplay-on").addEventListener("change", (e) => send({ cmd: "airplay", on: (e.target as HTMLInputElement).checked }));
-function addLive(source: "airplay" | "device") {
-  send({ cmd: "add_live", source, singer: singer(), front: true }).then(() => toast(source === "airplay" ? "已插播 AirPlay" : "已插播外部音源"));
+function addLive(source: "airplay" | "device" | "bluetooth") {
+  send({ cmd: "add_live", source, singer: singer(), front: true }).then(() =>
+    toast(source === "airplay" ? "已插播 AirPlay" : source === "bluetooth" ? "已插播藍牙" : "已插播外部音源"));
 }
+$("bt-on").addEventListener("change", (e) => send({ cmd: "bluetooth", on: (e.target as HTMLInputElement).checked }));
+$("btn-live-bt").onclick = () => addLive("bluetooth");
+$("bt-phones").addEventListener("click", (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>("[data-bt]");
+  if (b) send({ cmd: "bt_connect", name: b.dataset.bt ?? "" }).then(() => toast(b.dataset.bt ? "連線中…" : "已中斷藍牙"));
+});
 $("btn-live-airplay").onclick = () => addLive("airplay");
 $("btn-live-device").onclick = () => addLive("device");
-$("btn-airplay-wait").onclick = () => addLive("airplay");
+$("btn-airplay-wait").onclick = () => addLive($("btn-airplay-wait").dataset.source === "bluetooth" ? "bluetooth" : "airplay");
 
 $("btn-toggle").onclick = () => send({ cmd: "toggle" });
 $("btn-skip").onclick = () => send({ cmd: "skip" });
@@ -462,10 +508,14 @@ function renderStatus(st: Status) {
   for (const [id, v] of [["m1", st.level1], ["m2", st.level2], ["dm1", st.level1], ["dm2", st.level2]] as const)
     $(id).style.width = meter(v);
   $("audio-dot").classList.toggle("on", st.open);
+  $("btn-asio-panel").hidden = !(st.open && st.api === "asio");
   if (st.open) {
     const ms = ((st.buffer_frames / st.sample_rate) * 1000).toFixed(1);
     $("audio-label").textContent = `${st.sample_rate / 1000} kHz · ${st.buffer_frames}`;
-    $("audio-info").textContent = `${ms} ms · ${st.in_channels} 路輸入 · xrun ${st.xruns}`;
+    // The driver's own figure (input + output, including converters and USB) when it reports one.
+    const drv = st.stream_latency ? ` · 驅動回報 ${((st.stream_latency / st.sample_rate) * 1000).toFixed(1)} ms` : "";
+    $("audio-info").textContent = `${(API_NAME[st.api] ?? st.api).replace(" · 建議", "")} · ${ms} ms${drv} · ${st.in_channels} 路輸入${
+      st.input_name ? `（${st.input_name}）` : ""} · xrun ${st.xruns}`;
   } else {
     $("audio-label").textContent = "聲音設定";
     $("audio-info").textContent = "未開啟（無聲模式）";
@@ -539,16 +589,45 @@ $("buffer").addEventListener("click", (e) => {
   renderBuffer();
 });
 
+// ASIO goes straight to the Yamaha driver (lowest latency); WASAPI is the Windows fallback.
+const API_NAME: Record<string, string> = { asio: "ASIO · 建議", wasapi: "WASAPI", core: "Core Audio", alsa: "ALSA", pulse: "PulseAudio", jack: "JACK" };
+let apis: string[] = [];
+let api = "";
+function renderApis() {
+  $("api-field").hidden = apis.length < 2;
+  $("api").innerHTML = apis.map((a) => `<button data-api="${a}" class="${a === api ? "on" : ""}">${API_NAME[a] ?? a}</button>`).join("");
+  $("api-hint").textContent = api === "asio"
+    ? "ASIO 直接走 Yamaha 驅動，延遲最低。緩衝大小在驅動自己的設定裡改（開啟後按「ASIO 設定」）。"
+    : api === "wasapi" ? "WASAPI 經過 Windows 混音器，延遲較高，只在 ASIO 不能用時當備援。" : "";
+  document.querySelectorAll<HTMLElement>("#buffer button").forEach((b) => (b.title = api === "asio" ? "ASIO 會用驅動設定的緩衝，這裡只是建議值" : ""));
+}
+$("api").addEventListener("click", (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button");
+  if (!b) return;
+  api = b.dataset.api!;
+  renderApis();
+  loadDevices();
+});
+
 async function loadDevices() {
-  const list = await invoke<Device[]>("list_devices");
+  if (!apis.length) {
+    const r = await invoke<{ apis: string[]; system: string }>("audio_apis");
+    apis = r.apis;
+    const saved = store.get("kara.api");
+    api = saved && apis.includes(saved) ? saved : apis[0] ?? "";
+    renderApis();
+  }
+  const list = await invoke<Device[]>("list_devices", { api });
   const sel = $<HTMLSelectElement>("device");
-  const saved = store.get("kara.device");
+  const saved = store.get("kara.api") === api ? store.get("kara.device") : null;
   sel.innerHTML = list.length
     ? list.map((d) => `<option value="${d.id}" data-name="${esc(d.name)}">${esc(d.name)}（入 ${d.inputs} / 出 ${d.outputs}）</option>`).join("")
-    : "<option value=''>找不到音訊裝置</option>";
-  const pick = list.find((d) => d.name === saved) ?? list.find((d) => /URX|UR22|Steinberg|Yamaha/i.test(d.name)) ?? list.find((d) => d.default_out);
+    : `<option value=''>${api === "asio" ? "找不到 ASIO 驅動，請裝 Yamaha Steinberg USB Driver" : "找不到音訊裝置"}</option>`;
+  const yamaha = list.find((d) => /URX|UR22|Steinberg|Yamaha/i.test(d.name) && d.outputs >= 2);
+  const pick = list.find((d) => d.name === saved) ?? yamaha ?? list.find((d) => d.default_out);
   if (pick) sel.value = String(pick.id);
-  return !!(saved && list.find((d) => d.name === saved));
+  // Open at launch when the last device is back, or the first time when the Yamaha driver is there.
+  return !!(saved ? list.find((d) => d.name === saved) : yamaha && !store.get("kara.device"));
 }
 
 async function openDevice() {
@@ -556,7 +635,8 @@ async function openDevice() {
   if (!sel.value) return;
   const name = sel.selectedOptions[0]?.dataset.name ?? "";
   try {
-    await invoke("open_device", { deviceId: +sel.value, bufferFrames });
+    await invoke("open_device", { api, deviceId: +sel.value, bufferFrames });
+    store.set("kara.api", api);
     store.set("kara.device", name);
     store.set("kara.buffer", String(bufferFrames));
     $("audio-error").hidden = true;
@@ -568,6 +648,8 @@ async function openDevice() {
 
 $("btn-open").onclick = openDevice;
 $("btn-close").onclick = () => invoke("close_device");
+$("btn-asio-panel").onclick = () =>
+  invoke("asio_panel").then(() => toast("改完緩衝後，按「開啟裝置」重新開啟才會生效"), (e) => toast(String(e)));
 $("btn-refresh").onclick = () => loadDevices();
 $("btn-latency").onclick = () => invoke("latency_test");
 $("btn-scan").onclick = async () => {

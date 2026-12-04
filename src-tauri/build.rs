@@ -19,9 +19,17 @@ fn main() {
             println!("cargo:rustc-link-lib=framework=CoreFoundation");
         }
         "windows" => {
-            // M1 uses WASAPI; ASIO needs the Steinberg SDK and comes later.
-            b.define("__WINDOWS_WASAPI__", None);
-            for l in ["ole32", "winmm", "ksuser", "mfplat", "mfuuid", "wmcodecdspuuid"] {
+            // ASIO (the Yamaha Steinberg USB driver) is the low-latency path; WASAPI is the
+            // fallback and is also used for external sources (loopback, VB-Cable).
+            b.define("__WINDOWS_ASIO__", None)
+                .define("__WINDOWS_WASAPI__", None)
+                .define("NOMINMAX", None)
+                .define("_CRT_SECURE_NO_WARNINGS", None)
+                .include("engine/third_party/rtaudio/asio");
+            for f in ["asio.cpp", "asiodrivers.cpp", "asiolist.cpp", "iasiothiscallresolver.cpp"] {
+                b.file(format!("engine/third_party/rtaudio/asio/{f}"));
+            }
+            for l in ["ole32", "oleaut32", "winmm", "ksuser", "mfplat", "mfuuid", "wmcodecdspuuid", "advapi32", "user32", "avrt"] {
                 println!("cargo:rustc-link-lib={l}");
             }
         }

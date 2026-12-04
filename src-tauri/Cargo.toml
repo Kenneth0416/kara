@@ -28,3 +28,7 @@ tower-http = { version = "0.6", features = ["fs"] }
 
 [profile.release]
 opt-level = 3
+
+[target.'cfg(windows)'.dependencies]
+# Bluetooth receive (AudioPlaybackConnection). Same major version Tauri already pulls in.
+windows = { version = "0.62", features = ["Devices_Enumeration", "Foundation", "Foundation_Collections", "Media_Audio"] }
