@@ -74,6 +74,10 @@
 <div class="scrim" id="scrim" hidden></div>
 <aside class="drawer" id="drawer-settings" hidden>
   <div class="drawer-h"><h2>聲音設定</h2><button class="icon-btn" data-close>✕</button></div>
+  <div class="field" id="api-field" hidden><label>驅動</label>
+    <div class="seg" id="api"></div>
+    <p class="muted small" id="api-hint"></p>
+  </div>
   <div class="field"><label>音訊介面</label>
     <div class="row"><select id="device"></select><button class="icon-btn" id="btn-refresh" title="重新整理">↻</button></div>
   </div>
@@ -82,7 +86,7 @@
       <button data-v="64">64 · 最低延遲</button><button data-v="128" class="on">128 · 建議</button><button data-v="256">256 · 穩定</button>
     </div>
   </div>
-  <div class="row"><button class="primary" id="btn-open">開啟裝置</button><button id="btn-close">關閉</button><span class="muted small" id="audio-info"></span></div>
+  <div class="row"><button class="primary" id="btn-open">開啟裝置</button><button id="btn-close">關閉</button><button id="btn-asio-panel" hidden>ASIO 設定</button><span class="muted small" id="audio-info"></span></div>
   <p class="error" id="audio-error" hidden></p>
   <div class="field"><label>麥克風電平</label>
     <div class="meters"><span>MIC 1</span><div class="vu big"><i id="dm1"></i></div><span>MIC 2</span><div class="vu big"><i id="dm2"></i></div></div>
@@ -99,12 +103,18 @@
   <hr />
   <h3>歌庫沒有的歌</h3>
   <p class="muted small">手機可以在點歌頁的「加歌」上傳歌曲（AI 自動去人聲），或用 AirPlay／藍牙直接播，當成「臨時歌曲」排進已點歌曲。音量跟伴奏一起調。</p>
-  <label class="check"><input type="checkbox" id="airplay-on" /> 開啟 AirPlay 接收（iPhone 選「Kara KTV」）</label>
-  <p class="muted small" id="airplay-info"></p>
+  <div id="bt-box" hidden>
+    <label class="check"><input type="checkbox" id="bt-on" /> 開啟藍牙接收（手機把這台電腦當藍牙喇叭）</label>
+    <p class="muted small" id="bt-info"></p>
+  </div>
+  <div id="airplay-box">
+    <label class="check"><input type="checkbox" id="airplay-on" /> 開啟 AirPlay 接收（iPhone 選「Kara KTV」）</label>
+    <p class="muted small" id="airplay-info"></p>
+  </div>
   <div class="field"><label>外部音源裝置（藍牙、線路輸入、Loopback）</label>
     <div class="row"><select id="live-device"></select><select id="live-channel" title="用第幾路輸入"></select></div>
   </div>
-  <div class="row"><button id="btn-live-airplay">插播 AirPlay</button><button id="btn-live-device">插播外部音源</button><span class="muted small" id="live-info"></span></div>
+  <div class="row"><button id="btn-live-bt" hidden>插播藍牙</button><button id="btn-live-airplay">插播 AirPlay</button><button id="btn-live-device">插播外部音源</button><span class="muted small" id="live-info"></span></div>
   <div class="field"><label>AI 去人聲</label><p class="muted small" id="sep-info"></p><ul class="jobs" id="jobs"></ul></div>
   <hr />
   <p class="muted small">實測回報用的狀態檔：<code id="snapshot-path"></code></p>

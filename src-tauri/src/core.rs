@@ -29,9 +29,31 @@ pub struct QueueItem {
 /// Queue ids for "temporary songs" that play a live source instead of a file.
 pub const LIVE_AIRPLAY: &str = "live:airplay";
 pub const LIVE_DEVICE: &str = "live:device";
+/// A phone streaming to the laptop over Bluetooth (Windows), recorded from VB-Cable.
+pub const LIVE_BLUETOOTH: &str = "live:bluetooth";
 
 pub fn is_live(song_id: &str) -> bool {
-    song_id == LIVE_AIRPLAY || song_id == LIVE_DEVICE
+    song_id == LIVE_AIRPLAY || song_id == LIVE_DEVICE || song_id == LIVE_BLUETOOTH
+}
+
+/// Bluetooth receive (Windows) as seen by the UI.
+#[derive(Default, Clone, Serialize)]
+pub struct BluetoothInfo {
+    pub supported: bool,
+    pub enabled: bool,
+    pub error: String,
+    /// Paired phones that can stream to this PC.
+    pub phones: Vec<String>,
+    /// The phone streaming right now.
+    pub connected: Option<String>,
+    /// A phone is connected but a normal song is playing.
+    pub waiting: bool,
+    /// VB-Cable capture endpoint Kara records from ("" = VB-Cable not installed).
+    pub cable: String,
+    /// Windows default output (should be "CABLE Input").
+    pub default_out: String,
+    /// The default output is VB-Cable, so the phone's sound reaches Kara.
+    pub route_ok: bool,
 }
 
 /// AirPlay receiver (shairport-sync) as seen by the UI.
@@ -84,6 +106,8 @@ pub enum Cmd {
     Separate { song_id: String },
     /// Turn the built-in AirPlay receiver on or off.
     Airplay { on: bool },
+    /// Turn Bluetooth receive (Windows) on or off.
+    Bluetooth { on: bool },
     /// Which audio input to use for the "external source" (Bluetooth / line-in / loopback).
     LiveDevice {
         name: String,
@@ -119,6 +143,8 @@ struct UserData {
     live_device: Option<String>,
     #[serde(default)]
     live_channel: u32,
+    #[serde(default)]
+    bluetooth: bool,
 }
 
 /// A song whose audio still has to be decoded off the lock.
@@ -158,12 +184,15 @@ pub struct Core {
     /// Live source currently routed into the engine ("airplay" / "device").
     pub live_source: Option<&'static str>,
     pub airplay: AirplayInfo,
+    pub bluetooth: BluetoothInfo,
     pub live_device: Option<String>,
     pub live_channel: u32,
     pub jobs: Vec<Job>,
     next_job: u64,
     /// Path of the demucs command, if one was found.
     pub demucs: Option<PathBuf>,
+    /// CUDA GPU demucs runs on (None = CPU).
+    pub demucs_gpu: Option<String>,
     // Software clock, used when no audio device is open so the TV and phones still work.
     vbase: f64,
     vstart: Option<Instant>,
@@ -203,11 +232,17 @@ impl Core {
             loading_qid: Arc::new(AtomicU64::new(0)),
             live_source: None,
             airplay: AirplayInfo { enabled: user.airplay, name: crate::airplay::NAME.into(), ..Default::default() },
+            bluetooth: BluetoothInfo {
+                supported: crate::bluetooth::SUPPORTED,
+                enabled: user.bluetooth && crate::bluetooth::SUPPORTED,
+                ..Default::default()
+            },
             live_device: user.live_device,
             live_channel: user.live_channel,
             jobs: Vec::new(),
             next_job: 1,
             demucs: None,
+            demucs_gpu: None,
             vbase: 0.0,
             vstart: None,
         };
@@ -233,6 +268,7 @@ impl Core {
             airplay: self.airplay.enabled,
             live_device: self.live_device.clone(),
             live_channel: self.live_channel,
+            bluetooth: self.bluetooth.enabled,
         };
         if let Ok(b) = serde_json::to_vec_pretty(&u) {
             let _ = std::fs::write(f, b);
@@ -329,6 +365,12 @@ impl Core {
                         }
                         LIVE_AIRPLAY
                     }
+                    "bluetooth" => {
+                        if !self.bluetooth.enabled {
+                            return Err("藍牙接收還沒開，請在點歌台「聲音設定 → 歌庫沒有的歌」打開".into());
+                        }
+                        LIVE_BLUETOOTH
+                    }
                     "device" => {
                         if self.live_device.is_none() {
                             return Err("還沒選外部音源裝置，請在點歌台「聲音設定 → 歌庫沒有的歌」選一個".into());
@@ -348,6 +390,19 @@ impl Core {
                     if self.live_source == Some("airplay") {
                         self.advance();
                     }
+                }
+                self.save_user();
+            }
+            Cmd::Bluetooth { on } => {
+                if on && !self.bluetooth.supported {
+                    return Err("只有 Windows 能當藍牙喇叭；Mac 請用 AirPlay".into());
+                }
+                self.bluetooth.enabled = on;
+                if on {
+                    self.refresh_cable();
+                }
+                if !on {
+                    self.bt_update(Vec::new(), None, String::new());
                 }
                 self.save_user();
             }
@@ -446,11 +501,26 @@ impl Core {
         self.engine.pin_mut().close_live_device();
         self.engine.pin_mut().set_live(true);
         self.live_source = Some(source);
-        if source == "device" {
-            let name = self.live_device.clone().unwrap_or_default();
-            let dev = self.engine.pin_mut().list_devices().into_iter().find(|d| d.name == name);
+        if source == "device" || source == "bluetooth" {
+            let name = if source == "bluetooth" {
+                self.refresh_cable();
+                self.bluetooth.cable.clone()
+            } else {
+                self.live_device.clone().unwrap_or_default()
+            };
+            if name.is_empty() {
+                self.load_error = "藍牙的聲音要經過 VB-Cable 才能進 Kara，請先安裝 VB-Cable（見 README）".into();
+                return;
+            }
+            // External sources always use the system API (WASAPI on Windows), even when the
+            // main stream runs on ASIO.
+            let api = self.engine.pin_mut().system_api().to_string();
+            let dev = self.engine.pin_mut().list_devices(&api).into_iter().find(|d| d.name == name);
             let err = match dev {
-                Some(d) => self.engine.pin_mut().open_live_device(d.id, self.live_channel).to_string(),
+                Some(d) => {
+                    let ch = if source == "device" { self.live_channel } else { 0 };
+                    self.engine.pin_mut().open_live_device(d.id, ch).to_string()
+                }
                 None => format!("找不到外部音源裝置「{name}」，請確認已接上"),
             };
             if !err.is_empty() {
@@ -463,6 +533,53 @@ impl Core {
         if self.live_source.take().is_some() {
             self.engine.pin_mut().close_live_device();
             self.engine.pin_mut().set_live(false);
+        }
+    }
+
+    /// Finds VB-Cable and the Windows default output (system API device list).
+    fn refresh_cable(&mut self) {
+        let api = self.engine.pin_mut().system_api().to_string();
+        let devs = self.engine.pin_mut().list_devices(&api);
+        let cable = devs
+            .iter()
+            .find(|d| d.inputs > 0 && crate::bluetooth::is_cable_capture(&d.name))
+            .map(|d| d.name.clone())
+            .unwrap_or_default();
+        let def = devs.iter().find(|d| d.default_out).map(|d| d.name.clone()).unwrap_or_default();
+        if cable != self.bluetooth.cable || def != self.bluetooth.default_out {
+            self.bluetooth.cable = cable;
+            self.bluetooth.route_ok = crate::bluetooth::is_cable_render(&def);
+            self.bluetooth.default_out = def;
+            self.touch();
+        }
+    }
+
+    /// Paired phones and the one streaming now, from the Bluetooth thread.
+    pub fn bt_update(&mut self, phones: Vec<String>, connected: Option<String>, error: String) {
+        let was = self.bluetooth.connected.clone();
+        let changed = self.bluetooth.phones != phones || self.bluetooth.connected != connected || self.bluetooth.error != error;
+        self.bluetooth.phones = phones;
+        self.bluetooth.connected = connected.clone();
+        self.bluetooth.error = error;
+        if was.is_none() && connected.is_some() {
+            self.refresh_cable();
+            // Nothing going on: a phone that connects just plays, like AirPlay.
+            if self.now.is_none() && self.queue.is_empty() {
+                self.enqueue(LIVE_BLUETOOTH.into(), String::new(), "藍牙", "bluetooth", false);
+            }
+        }
+        if was.is_some() && connected.is_none() {
+            // The phone left: end its temporary song and drop waiting ones (they would be silent).
+            self.queue.retain(|q| q.song_id != LIVE_BLUETOOTH);
+            if self.live_source == Some("bluetooth") {
+                self.advance();
+            }
+        }
+        let waiting = connected.is_some() && self.live_source != Some("bluetooth")
+            && !self.queue.iter().any(|q| q.song_id == LIVE_BLUETOOTH);
+        if changed || waiting != self.bluetooth.waiting {
+            self.bluetooth.waiting = waiting;
+            self.touch();
         }
     }
 
@@ -607,6 +724,7 @@ impl Core {
         let live = match item.song_id.as_str() {
             LIVE_AIRPLAY => Some("airplay"),
             LIVE_DEVICE => Some("device"),
+            LIVE_BLUETOOTH => Some("bluetooth"),
             _ => None,
         };
         self.now = Some(item);
@@ -775,10 +893,12 @@ impl Core {
             "theme": self.theme,
             "live": self.live_source,
             "airplay": self.airplay,
+            "bluetooth": self.bluetooth,
             "live_device": self.live_device,
             "live_channel": self.live_channel,
             "jobs": self.jobs,
             "separator": self.demucs.as_ref().map(|p| p.display().to_string()),
+            "separator_gpu": self.demucs_gpu,
             "upload_ok": self.music_dir.as_ref().map(|d| d.is_dir()).unwrap_or(false),
         })
     }
@@ -786,13 +906,17 @@ impl Core {
     /// What the UI shows for a temporary song.
     fn live_public(&self, q: &QueueItem) -> SongPub {
         let airplay = q.song_id == LIVE_AIRPLAY;
+        let bt = q.song_id == LIVE_BLUETOOTH;
         let playing_now = self.now.as_ref().map(|n| n.qid) == Some(q.qid);
         let (title, artist) = if !q.title.is_empty() {
-            (q.title.clone(), if airplay { "AirPlay".to_string() } else { "外部音源".to_string() })
+            (q.title.clone(), if airplay { "AirPlay".to_string() } else if bt { "藍牙".to_string() } else { "外部音源".to_string() })
         } else if airplay && playing_now && !self.airplay.title.is_empty() {
             (self.airplay.title.clone(), self.airplay.artist.clone())
         } else if airplay {
             ("AirPlay 手機播放".into(), "臨時歌曲".into())
+        } else if bt {
+            let phone = self.bluetooth.connected.clone().unwrap_or_else(|| "手機".into());
+            (format!("{phone} 藍牙播放"), "臨時歌曲".into())
         } else {
             ("外部音源".into(), "藍牙／線路輸入".into())
         };
@@ -925,6 +1049,34 @@ mod tests {
         assert!(c.now.is_none());
         assert_eq!(c.live_source, None);
         assert!(!c.engine.status().live);
+    }
+
+    #[test]
+    fn bluetooth_phone_plays_when_idle_and_waits_otherwise() {
+        let mut c = core();
+        c.bluetooth.enabled = true;
+        // Connects while idle: plays right away as a temporary song.
+        c.bt_update(vec!["Kn 的 iPhone".into()], Some("Kn 的 iPhone".into()), String::new());
+        assert_eq!(c.live_source, Some("bluetooth"));
+        assert_eq!(c.state_json()["now"]["song"]["title"], "Kn 的 iPhone 藍牙播放");
+        assert!(c.engine.status().live);
+        // Disconnects: the temporary song ends.
+        c.bt_update(vec!["Kn 的 iPhone".into()], None, String::new());
+        assert_eq!(c.live_source, None);
+        assert!(c.now.is_none());
+        // Connects while a song plays: waits, can be queued, and leaves with the phone.
+        c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "A".into(), front: false }, "c").unwrap();
+        c.bt_update(vec!["P".into()], Some("P".into()), String::new());
+        assert!(c.bluetooth.waiting);
+        c.apply(Cmd::AddLive { source: "bluetooth".into(), title: "".into(), singer: "B".into(), front: true }, "phone").unwrap();
+        c.bt_update(vec!["P".into()], Some("P".into()), String::new());
+        assert!(!c.bluetooth.waiting);
+        c.bt_update(vec!["P".into()], None, String::new());
+        assert!(c.queue.is_empty());
+        assert_eq!(c.now.as_ref().unwrap().song_id, "demo-0");
+        // Turned off: queuing a Bluetooth song is refused.
+        c.apply(Cmd::Bluetooth { on: false }, "c").unwrap();
+        assert!(c.apply(Cmd::AddLive { source: "bluetooth".into(), title: "".into(), singer: "".into(), front: false }, "c").is_err());
     }
 
     #[test]

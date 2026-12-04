@@ -73,6 +73,58 @@ pub fn find_demucs() -> Option<PathBuf> {
     find_command("demucs")
 }
 
+/// Keeps a console window from popping up (on the TV too) for each child process on Windows.
+pub fn no_window(cmd: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+/// The Python next to the demucs command (same venv), used to ask PyTorch about the GPU.
+fn venv_python(demucs: &Path) -> Option<PathBuf> {
+    let dir = demucs.parent()?;
+    ["python.exe", "python3", "python"].iter().map(|n| dir.join(n)).find(|p| p.is_file())
+}
+
+/// Name of the CUDA GPU PyTorch can use (e.g. "NVIDIA GeForce RTX 4060 Laptop GPU"), if any.
+/// Takes a few seconds (imports torch), so it only runs when demucs is (re)found.
+pub fn probe_gpu(demucs: &Path) -> Option<String> {
+    if let Ok(v) = std::env::var("KARA_DEMUCS_DEVICE") {
+        if v == "cpu" {
+            return None;
+        }
+    }
+    let py = venv_python(demucs)?;
+    let out = no_window(Command::new(py).args([
+        "-c",
+        "import torch\nprint(torch.cuda.get_device_name(0) if torch.cuda.is_available() else '')",
+    ]))
+    .env("PATH", child_path())
+    .stderr(Stdio::null())
+    .output()
+    .ok()?;
+    let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !name.is_empty()).then_some(name)
+}
+
+/// Model and device for a run. On a CUDA GPU the fine-tuned HTDemucs (a bag of 4 models,
+/// noticeably cleaner, about 4x the work) still takes well under a minute per song.
+pub fn model_for(gpu: bool) -> (String, usize) {
+    if let Ok(m) = std::env::var("KARA_DEMUCS_MODEL") {
+        let bars = if m.ends_with("_ft") { 4 } else { 1 };
+        return (m, bars);
+    }
+    if gpu {
+        ("htdemucs_ft".into(), 4)
+    } else {
+        ("htdemucs".into(), 1)
+    }
+}
+
 /// PATH for child processes: the app's own PATH plus the usual install folders.
 pub fn child_path() -> std::ffi::OsString {
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -87,9 +139,12 @@ pub fn spawn(core: Shared) {
             // Look for demucs again now and then, so installing it needs no restart.
             if n % 20 == 0 {
                 let found = find_demucs();
-                let mut c = core.lock().unwrap();
-                if c.demucs != found {
+                let changed = core.lock().unwrap().demucs != found;
+                if changed {
+                    let gpu = found.as_deref().and_then(probe_gpu);
+                    let mut c = core.lock().unwrap();
                     c.demucs = found;
+                    c.demucs_gpu = gpu;
                     c.touch();
                 }
             }
@@ -101,8 +156,9 @@ pub fn spawn(core: Shared) {
             };
             let core2 = core.clone();
             let id = job.id;
+            let gpu = core.lock().unwrap().demucs_gpu.is_some();
             let result = match find_demucs() {
-                Some(d) => run(&job, &d, &move |p| core2.lock().unwrap().job_progress(id, p)),
+                Some(d) => run(&job, &d, gpu, &move |p| core2.lock().unwrap().job_progress(id, p)),
                 None => Err("沒找到 demucs。請照 README「AI 去人聲」一節安裝（約 10 分鐘），裝好後再按一次去人聲。".into()),
             };
             if let Err(e) = &result {
@@ -113,7 +169,8 @@ pub fn spawn(core: Shared) {
     });
 }
 
-fn run(job: &Job, demucs: &Path, progress: &dyn Fn(f32)) -> Result<(), String> {
+fn run(job: &Job, demucs: &Path, gpu: bool, progress: &dyn Fn(f32)) -> Result<(), String> {
+    let (model, bars) = model_for(gpu);
     let work = std::env::temp_dir().join(format!("kara-demucs-{}-{}", std::process::id(), job.id));
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).map_err(|e| format!("建立暫存資料夾失敗：{e}"))?;
@@ -122,9 +179,12 @@ fn run(job: &Job, demucs: &Path, progress: &dyn Fn(f32)) -> Result<(), String> {
         let input = work.join("song.wav");
         write_wav16(&input, &pcm.data, pcm.channels, pcm.rate).map_err(|e| format!("寫暫存檔失敗：{e}"))?;
         progress(0.02);
-        let mut child = Command::new(demucs)
-            .args(["-n", "htdemucs", "--two-stems", "vocals", "--shifts", "0", "--segment", "7", "-o"])
-            .arg(&work)
+        let mut cmd = Command::new(demucs);
+        cmd.args(["-n", &model, "--two-stems", "vocals", "--shifts", "0", "--segment", "7"]);
+        if gpu {
+            cmd.args(["-d", "cuda"]);
+        }
+        let mut child = no_window(cmd.arg("-o").arg(&work))
             .arg(&input)
             .env("PATH", child_path())
             .stdout(Stdio::null())
@@ -132,7 +192,9 @@ fn run(job: &Job, demucs: &Path, progress: &dyn Fn(f32)) -> Result<(), String> {
             .spawn()
             .map_err(|e| format!("無法執行 demucs（{}）：{e}", demucs.display()))?;
         // demucs prints a tqdm bar on stderr: "...  42%|████      | ...", separated by \r.
+        // A bag of models (htdemucs_ft) prints one bar per model.
         let mut tail = String::new();
+        let mut bar = Bars::new(bars);
         if let Some(mut err) = child.stderr.take() {
             let mut buf = [0u8; 4096];
             let mut line = Vec::new();
@@ -144,7 +206,7 @@ fn run(job: &Job, demucs: &Path, progress: &dyn Fn(f32)) -> Result<(), String> {
                     if b == b'\r' || b == b'\n' {
                         let l = String::from_utf8_lossy(&line).to_string();
                         if let Some(p) = parse_percent(&l) {
-                            progress(0.02 + 0.96 * p);
+                            progress(0.02 + 0.96 * bar.update(p));
                         } else if !l.trim().is_empty() {
                             tail = l;
                         }
@@ -159,7 +221,7 @@ fn run(job: &Job, demucs: &Path, progress: &dyn Fn(f32)) -> Result<(), String> {
         if !status.success() {
             return Err(format!("demucs 結束時出錯：{}", tail.trim()));
         }
-        let out = work.join("htdemucs").join("song").join("no_vocals.wav");
+        let out = work.join(&model).join("song").join("no_vocals.wav");
         if !out.is_file() {
             return Err("demucs 沒有產生伴奏檔".into());
         }
@@ -169,6 +231,26 @@ fn run(job: &Job, demucs: &Path, progress: &dyn Fn(f32)) -> Result<(), String> {
     })();
     let _ = std::fs::remove_dir_all(&work);
     result
+}
+
+/// Overall progress over several tqdm bars that each go 0 → 100 %.
+pub struct Bars {
+    total: usize,
+    done: usize,
+    last: f32,
+}
+
+impl Bars {
+    pub fn new(total: usize) -> Self {
+        Bars { total: total.max(1), done: 0, last: 0.0 }
+    }
+    pub fn update(&mut self, p: f32) -> f32 {
+        if p + 0.2 < self.last && self.done + 1 < self.total {
+            self.done += 1;
+        }
+        self.last = p;
+        ((self.done as f32 + p) / self.total as f32).min(1.0)
+    }
 }
 
 /// "  42%|████" → 0.42
@@ -248,7 +330,7 @@ mod tests {
         write_wav16(&song, &[0.1, 0.1, 0.2, 0.2], 2, 44100).unwrap();
         let job = Job { id: 1, song_id: "x".into(), title: "B".into(), audio: song.clone(), status: JobStatus::Running, progress: 0.0, error: String::new() };
         let seen = std::sync::Mutex::new(Vec::new());
-        run(&job, &fake, &|p| seen.lock().unwrap().push(p)).unwrap();
+        run(&job, &fake, false, &|p| seen.lock().unwrap().push(p)).unwrap();
         assert!(dir.join("A - B (伴奏).wav").is_file());
         let seen = seen.into_inner().unwrap();
         assert!(seen.iter().any(|p| (*p - 0.5).abs() < 0.03), "{seen:?}");
@@ -257,9 +339,25 @@ mod tests {
 echo 'RuntimeError: out of memory' >&2
 exit 1
 ").unwrap();
-        let e = run(&job, &fake, &|_| {}).unwrap_err();
+        let e = run(&job, &fake, false, &|_| {}).unwrap_err();
         assert!(e.contains("out of memory"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn progress_over_four_models() {
+        let mut b = Bars::new(4);
+        assert_eq!(b.update(0.5), 0.125);
+        assert_eq!(b.update(1.0), 0.25);
+        assert_eq!(b.update(0.0), 0.25);
+        assert_eq!(b.update(1.0), 0.5);
+        b.update(0.1);
+        b.update(1.0);
+        b.update(0.2);
+        assert_eq!(b.update(1.0), 1.0);
+        // Never runs past the last model.
+        b.update(0.0);
+        assert_eq!(b.update(0.5), 0.875);
     }
 
     #[test]

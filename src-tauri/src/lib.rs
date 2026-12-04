@@ -1,4 +1,5 @@
 mod airplay;
+mod bluetooth;
 mod core;
 mod engine;
 mod library;
@@ -32,19 +33,45 @@ struct AppState {
 
 // ---------- commands (console only) ----------
 
+// These commands are synchronous on purpose: Tauri runs them on the main thread, which
+// is a COM single-threaded apartment. ASIO drivers are COM objects that must be loaded there.
+
+/// Audio APIs this build can use, best first, and the one for external sources.
 #[tauri::command]
-fn list_devices(st: tauri::State<AppState>) -> Vec<DeviceInfo> {
-    st.core.lock().unwrap().engine.pin_mut().list_devices()
+fn audio_apis(st: tauri::State<AppState>) -> Value {
+    let mut c = st.core.lock().unwrap();
+    let apis: Vec<String> = c.engine.pin_mut().apis().into_iter().map(|s| s.to_string()).collect();
+    let system = c.engine.pin_mut().system_api().to_string();
+    json!({"apis": apis, "system": system})
+}
+
+/// Devices of one audio API (`None` = the system API, which external sources use).
+#[tauri::command]
+fn list_devices(st: tauri::State<AppState>, api: Option<String>) -> Vec<DeviceInfo> {
+    let mut c = st.core.lock().unwrap();
+    let api = match api {
+        Some(a) => a,
+        None => c.engine.pin_mut().system_api().to_string(),
+    };
+    c.engine.pin_mut().list_devices(&api)
 }
 
 #[tauri::command]
-fn open_device(st: tauri::State<AppState>, device_id: u32, buffer_frames: u32) -> Result<(), String> {
+fn open_device(st: tauri::State<AppState>, api: Option<String>, device_id: u32, buffer_frames: u32) -> Result<(), String> {
     let mut c = st.core.lock().unwrap();
+    let api = api.unwrap_or_default();
     c.carry_clock();
-    let err = c.engine.pin_mut().open(device_id, 48000, buffer_frames);
+    let err = c.engine.pin_mut().open(&api, device_id, 48000, buffer_frames);
     c.resync_engine();
     c.touch();
-    *st.device.lock().unwrap() = json!({"id": device_id, "buffer": buffer_frames, "error": err.to_string()});
+    *st.device.lock().unwrap() = json!({"api": api, "id": device_id, "buffer": buffer_frames, "error": err.to_string()});
+    if err.is_empty() { Ok(()) } else { Err(err) }
+}
+
+/// Opens the ASIO driver's own settings window (Yamaha: buffer size).
+#[tauri::command]
+fn asio_panel(st: tauri::State<AppState>) -> Result<(), String> {
+    let err = st.core.lock().unwrap().engine.pin_mut().control_panel().to_string();
     if err.is_empty() { Ok(()) } else { Err(err) }
 }
 
@@ -283,8 +310,10 @@ fn start_monitor_watch(app: AppHandle) {
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
+            audio_apis,
             list_devices,
             open_device,
+            asio_panel,
             close_device,
             command,
             get_state,
@@ -319,6 +348,7 @@ pub fn run() {
                 tv_placed: Mutex::new(None),
             });
             airplay::spawn(core.clone());
+            bluetooth::spawn(core.clone());
             separate::spawn(core.clone());
             start_ticker(app.handle().clone(), core, tx);
             start_monitor_watch(app.handle().clone());
