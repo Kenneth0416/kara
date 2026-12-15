@@ -116,7 +116,9 @@
     <div class="row"><select id="live-device"></select><select id="live-channel" title="用第幾路輸入"></select></div>
   </div>
   <div class="row"><button id="btn-live-bt" hidden>插播藍牙</button><button id="btn-live-airplay">插播 AirPlay</button><button id="btn-live-device">插播外部音源</button><span class="muted small" id="live-info"></span></div>
-  <div class="field"><label>AI 去人聲</label><p class="muted small" id="sep-info"></p><ul class="jobs" id="jobs"></ul></div>
+  <div class="field"><label>AI 去人聲</label><p class="muted small" id="sep-info"></p>
+    <label class="check"><input type="checkbox" id="sep-singing" /> 唱歌時也繼續做（沒有獨立顯示卡的電腦會比較吃 CPU）</label>
+    <ul class="jobs" id="jobs"></ul></div>
   <hr />
   <p class="muted small">實測回報用的狀態檔：<code id="snapshot-path"></code></p>
 </aside>

@@ -1,10 +1,16 @@
-# Installs demucs (AI vocal removal) for Kara on Windows, using the NVIDIA GPU (CUDA).
+# Installs demucs (AI vocal removal) for Kara on Windows.
 #
 # Run in PowerShell (no admin needed):
 #   powershell -ExecutionPolicy Bypass -File scripts\install-demucs.ps1
 #
-# It creates %USERPROFILE%\kara-demucs (about 5 GB with the CUDA build of PyTorch).
-# Kara finds %USERPROFILE%\kara-demucs\Scripts\demucs.exe by itself; no restart needed.
+# By default it installs the CPU build of PyTorch (about 1 GB in total), which is what a
+# laptop with integrated graphics needs. Only if an NVIDIA GPU is found (nvidia-smi works)
+# does it install the CUDA build instead (about 5 GB). Force one with -Cpu or -Cuda.
+#
+# It creates %USERPROFILE%\kara-demucs. Kara finds %USERPROFILE%\kara-demucs\Scripts\demucs.exe
+# by itself; no restart needed.
+
+param([switch]$Cpu, [switch]$Cuda)
 
 $ErrorActionPreference = "Stop"
 $venv = Join-Path $env:USERPROFILE "kara-demucs"
@@ -37,21 +43,34 @@ if (-not (Test-Path (Join-Path $venv "Scripts\python.exe"))) {
 $py = Join-Path $venv "Scripts\python.exe"
 & $py -m pip install --upgrade pip
 
-# PyTorch with CUDA. The RTX 40 series works with CUDA 12.x; needs a recent NVIDIA driver.
-$ok = $false
-foreach ($cu in @("cu128", "cu126")) {
-    Write-Host "Installing PyTorch ($cu)..."
-    & $py -m pip install torch --index-url "https://download.pytorch.org/whl/$cu"
-    if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+$useCuda = $false
+if ($Cuda) { $useCuda = $true }
+elseif (-not $Cpu) {
+    try {
+        & nvidia-smi -L 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { $useCuda = $true }
+    } catch {}
 }
-if (-not $ok) { throw "PyTorch install failed" }
+
+if ($useCuda) {
+    $ok = $false
+    foreach ($cu in @("cu128", "cu126")) {
+        Write-Host "NVIDIA GPU found. Installing PyTorch ($cu)..."
+        & $py -m pip install torch --index-url "https://download.pytorch.org/whl/$cu"
+        if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+    }
+    if (-not $ok) { throw "PyTorch (CUDA) install failed. Try again with -Cpu." }
+} else {
+    Write-Host "No NVIDIA GPU. Installing the CPU build of PyTorch..."
+    & $py -m pip install torch --index-url "https://download.pytorch.org/whl/cpu"
+    if ($LASTEXITCODE -ne 0) { throw "PyTorch install failed" }
+}
 
 & $py -m pip install demucs soundfile
 if ($LASTEXITCODE -ne 0) { throw "demucs install failed" }
 
 Write-Host ""
-& $py -c "import torch; print('GPU:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'none (CPU only - update the NVIDIA driver)')"
+& $py -c "import torch; print('Device:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU')"
 & (Join-Path $venv "Scripts\demucs.exe") --help | Select-Object -First 1
 Write-Host ""
-Write-Host "Done. Kara's sound settings should now say demucs uses the graphics card."
-Write-Host "The first run downloads the htdemucs_ft model (about 320 MB)."
+Write-Host "Done. The first run downloads the htdemucs model (about 80 MB)."

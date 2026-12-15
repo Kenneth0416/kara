@@ -578,7 +578,7 @@ li .art { width:58px; height:50px; }
     $("jobs").innerHTML = jobs.map(function (j) {
       var pct = j.status === "running" ? " " + Math.round(j.progress * 100) + "%" : "";
       return '<li><div class="info"><div class="t">' + esc(j.title) + '</div><div class="s' + (j.status === "failed" ? " state-warn" : "") + '">' +
-        esc(JOB[j.status] + pct + (j.error ? "：" + j.error : "")) + '</div>' +
+        esc((j.status === "queued" && s.sep_waiting ? "排隊中（等這首唱完再做）" : JOB[j.status]) + pct + (j.error ? "：" + j.error : "")) + '</div>' +
         (j.status === "running" ? '<div class="prog"><i style="width:' + Math.round(j.progress * 100) + '%"></i></div>' : "") + '</div></li>';
     }).join("");
     if (!s.upload_ok) note("點歌台還沒設定歌庫資料夾，暫時不能上傳。", true);

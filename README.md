@@ -1,6 +1,6 @@
 # Kara：家用 KTV（M1 骨架）
 
-一台 Windows 電腦（主機：RTX 4060 遊戲筆電 + Yamaha URX22C，走 ASIO）同時做三件事。Mac 也能跑，但不是主要目標：
+一台 Windows 筆電（主機：Intel 10 代、內顯、8 GB 記憶體 + Yamaha URX22C，走 ASIO）同時做三件事。Mac 也能跑，但不是主要目標：
 
 - **點歌台**（筆電螢幕）：首頁大卡片（推薦、歌手、全部歌曲、最近唱過、收藏、掃碼點歌）進到二級頁面，右邊是已點歌曲，底部固定播放列。整個畫面一頁放得下，歌多時用翻頁，不會捲動。
 - **電視**（HDMI 外接螢幕）：自動全螢幕。有 MV 就靜音播 MV 並跟著伴奏對時，沒有就放動態背景；下方是大字逐字歌詞和下一句，前奏有倒數，開頭顯示歌名，最後 10 秒預告下一首。沒有任何按鈕。
@@ -34,6 +34,8 @@ npm run tauri dev
 
 1. 裝好 Yamaha 的 **Yamaha Steinberg USB Driver**（URX22C 的 ASIO 驅動）。
 2. 筆電插電，Windows「設定 → 系統 → 電源」選「最佳效能」。用電池時 CPU 會降頻，容易爆音。
+   - 8 GB 記憶體的筆電：唱歌時關掉瀏覽器、遊戲平台、雲端硬碟同步等背景程式。Kara 本身（含電視畫面）大約用 300–500 MB。
+   - 還是偶爾爆音的話，可以用免費的 LatencyMon 檢查是哪個驅動卡住（常見是 Wi-Fi 或電源管理），或把 ASIO 緩衝調到 256。
 3. Kara 的「聲音設定」：驅動選「ASIO · 建議」，裝置選「Yamaha Steinberg USB ASIO」，按「開啟裝置」。第一次會自動選好並開啟。
 4. ASIO 的緩衝大小由 Yamaha 驅動決定：開啟後按「ASIO 設定」打開驅動的設定視窗，先試 128（或「Low Latency」），爆音再改大。改完按一次「開啟裝置」重新開啟。
 5. 聲音設定會顯示「ASIO · 2.7 ms · 驅動回報 x ms · 2 路輸入 · xrun 0」。xrun 一直增加就是緩衝太小。
@@ -110,15 +112,22 @@ MV 建議用 H.264 的 MP4。電視放不了的影片會自動改用動態背景
 - 點歌台的歌曲封面滑過去也有「去人聲」按鈕，舊歌也能做。進度在手機「加歌」分頁和點歌台「聲音設定」裡看得到。
 - 自己放進歌庫的歌也適用同樣規則：`X.mp3` 旁邊有 `X (伴奏).wav` 就會播伴奏。UltraStar 歌包沒寫 `#INSTRUMENTAL` 時也會找這個檔。
 
-**AI 去人聲（demucs）安裝，Windows + NVIDIA 顯示卡**：Kara 呼叫外部的 `demucs` 指令，要先裝一次（含 CUDA 版 PyTorch，約 5 GB）。在 Kara 資料夾開 PowerShell：
+**AI 去人聲（demucs）安裝，Windows**：Kara 呼叫外部的 `demucs` 指令，要先裝一次（CPU 版 PyTorch，約 1 GB）。在 Kara 資料夾開 PowerShell：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\install-demucs.ps1
 ```
 
-腳本會用 winget 裝 Python 3.12（如果沒有）、在 `%USERPROFILE%\kara-demucs` 建虛擬環境、裝 CUDA 版 PyTorch 和 demucs，最後印出「GPU: NVIDIA GeForce RTX 4060 …」。印出「none」代表 PyTorch 抓不到顯示卡，請更新 NVIDIA 驅動再跑一次。用安裝檔裝 Kara 的話，這個腳本也可以單獨從 GitHub 下載來跑。
+腳本會用 winget 裝 Python 3.12（如果沒有）、在 `%USERPROFILE%\kara-demucs` 建虛擬環境、裝 PyTorch 和 demucs，最後印出「Device: CPU」就是裝好了。用安裝檔裝 Kara 的話，這個腳本也可以單獨從 GitHub 下載來跑。腳本只有在找到 NVIDIA 顯示卡時才會改裝 CUDA 版（也可以加 `-Cpu` 或 `-Cuda` 指定）。
 
-抓到顯示卡時，Kara 自動改用品質較好的 `htdemucs_ft`（4 個模型合併，運算量約 4 倍，第一次會下載約 320 MB），並在「聲音設定 → AI 去人聲」顯示用的是哪張顯示卡。沒有顯示卡時用 `htdemucs`。想自己指定可設環境變數 `KARA_DEMUCS_MODEL`（例如 `htdemucs`），或 `KARA_DEMUCS_DEVICE=cpu` 強制用 CPU。去人聲在背景跑，不影響唱歌的音訊（音訊執行緒不碰顯示卡），但建議別在唱歌時大量上傳。
+在沒有獨立顯示卡的筆電上，Kara 這樣做，讓去人聲不影響唱歌：
+
+- 用 `htdemucs` 單一模型，每段 7 秒處理，大約佔 1–2 GB 記憶體，8 GB 的電腦夠用。
+- 只用一半的 CPU 執行緒（4 核 8 緒的 10 代 i5 用 4 個），而且用「低於正常」的優先權跑，音訊和畫面永遠先拿到 CPU。
+- 正在唱歌時，新的去人聲工作先排隊，等這首唱完或按暫停才開始（已經在跑的會繼續，只是用低優先權）。手機和點歌台會顯示「等這首唱完再做」。想要唱歌時也繼續做，在「聲音設定 → AI 去人聲」勾「唱歌時也繼續做」。
+- 一首 4 分鐘的歌在 10 代 i5 上估計要幾分鐘（還沒實測），建議在唱歌前先把要唱的歌做好。
+
+有 NVIDIA 顯示卡的電腦會自動改用 GPU 和品質較好的 `htdemucs_ft`。想自己指定可設環境變數 `KARA_DEMUCS_MODEL`（例如 `htdemucs_ft`）、`KARA_DEMUCS_THREADS`（執行緒數），或 `KARA_DEMUCS_DEVICE=cpu`。
 
 **Mac（舊方法）**：2017 Intel Mac 上 PyTorch 最後一版是 2.2.2，要用 Python 3.11：
 
@@ -192,7 +201,7 @@ brew install shairport-sync     # Intel Mac 會從原始碼編譯，要等一陣
 輕唱（預設）、霓虹招牌、包浩斯、新粗野主義、水墨宣紙、卡帶音響、城市流行、孔版印刷、空間玻璃。
 
 - 字型從 Google Fonts 載入；沒有網路時會改用系統字型（Mac：蘋方、宋體、楷體；Windows：微軟正黑體、新細明體、標楷體），版面不變。
-- 「空間玻璃」的背景顏色跟著正在唱的歌變。它的玻璃模糊最吃顯示卡，舊電腦可以在風格面板勾「關閉玻璃模糊」。
+- 「空間玻璃」的背景顏色跟著正在唱的歌變。它的玻璃模糊最吃顯示卡，用內顯的筆電如果電視畫面卡頓，在風格面板勾「關閉玻璃模糊」，或改用其他風格。
 - 新增風格：在 `src/shared/theme.ts`、`src-tauri/src/core.rs` 的 `THEMES` 和 `phone.html` 加上同一個 id，再到 `src/console/themes.css`、`src/tv/themes.css`、`phone.html` 各寫一段樣式。
 
 ## 手機連不上時
@@ -215,9 +224,9 @@ src-tauri/
   src/server.rs      手機點歌伺服器（HTTP + WebSocket + QR Code + 上傳）
   src/airplay.rs     AirPlay 接收（Mac：啟動 shairport-sync，讀它的 PCM 和歌名）
   src/bluetooth.rs   藍牙接收（Windows：AudioPlaybackConnection，聲音經 VB-Cable 進引擎）
-  src/separate.rs    AI 去人聲工作佇列（呼叫 demucs，偵測 CUDA 顯示卡）
+  src/separate.rs    AI 去人聲工作佇列（呼叫 demucs；CPU 限執行緒、低優先權，唱歌時排隊）
 scripts/
-  install-demucs.ps1 Windows 一鍵安裝 demucs（CUDA）
+  install-demucs.ps1 Windows 一鍵安裝 demucs（預設 CPU 版）
 .github/workflows/
   windows.yml        每次推送自動編 Windows 安裝檔
   src/phone.html     手機點歌頁（內嵌進 App）
@@ -231,7 +240,7 @@ src/
 
 測試：`npm test`（歌詞解析）、`cd src-tauri && cargo test --lib`（點歌佇列）。
 
-除錯用環境變數：`KARA_MUSIC_DIR`（歌曲資料夾）、`KARA_TV_PREVIEW=1`（啟動就開電視預覽）、`KARA_ROOM_KEY`（固定房間代碼）、`KARA_SHAIRPORT`、`KARA_DEMUCS`（指定程式路徑）、`KARA_DEMUCS_MODEL`、`KARA_DEMUCS_DEVICE=cpu`、`KARA_AIRPLAY_PORT`。
+除錯用環境變數：`KARA_MUSIC_DIR`（歌曲資料夾）、`KARA_TV_PREVIEW=1`（啟動就開電視預覽）、`KARA_ROOM_KEY`（固定房間代碼）、`KARA_SHAIRPORT`、`KARA_DEMUCS`（指定程式路徑）、`KARA_DEMUCS_MODEL`、`KARA_DEMUCS_THREADS`、`KARA_DEMUCS_DEVICE=cpu`、`KARA_AIRPLAY_PORT`。
 
 ## 目前還沒做（之後的里程碑）
 

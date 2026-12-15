@@ -84,6 +84,29 @@ pub fn no_window(cmd: &mut Command) -> &mut Command {
     cmd
 }
 
+/// CPU threads demucs may use. Half the logical cores (a 4-core / 8-thread 10th-gen i5 gets 4),
+/// so the audio callback, the UI and the phone server always have cores left.
+pub fn cpu_threads() -> usize {
+    if let Some(n) = std::env::var("KARA_DEMUCS_THREADS").ok().and_then(|v| v.parse::<usize>().ok()) {
+        return n.max(1);
+    }
+    let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    (n / 2).max(1)
+}
+
+/// Runs a heavy child process below normal priority, so it only gets the CPU the
+/// realtime audio and the UI leave over.
+fn low_priority(cmd: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+        cmd.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
+    }
+    cmd
+}
+
 /// The Python next to the demucs command (same venv), used to ask PyTorch about the GPU.
 fn venv_python(demucs: &Path) -> Option<PathBuf> {
     let dir = demucs.parent()?;
@@ -111,8 +134,9 @@ pub fn probe_gpu(demucs: &Path) -> Option<String> {
     (out.status.success() && !name.is_empty()).then_some(name)
 }
 
-/// Model and device for a run. On a CUDA GPU the fine-tuned HTDemucs (a bag of 4 models,
-/// noticeably cleaner, about 4x the work) still takes well under a minute per song.
+/// Model and device for a run. Without a GPU (the usual case: a laptop with integrated
+/// graphics) the single HTDemucs model; it runs in about 1–2 GB of RAM with 7 s segments.
+/// On a CUDA GPU the fine-tuned HTDemucs (a bag of 4 models, cleaner, about 4x the work).
 pub fn model_for(gpu: bool) -> (String, usize) {
     if let Ok(m) = std::env::var("KARA_DEMUCS_MODEL") {
         let bars = if m.ends_with("_ft") { 4 } else { 1 };
@@ -184,7 +208,14 @@ fn run(job: &Job, demucs: &Path, gpu: bool, progress: &dyn Fn(f32)) -> Result<()
         if gpu {
             cmd.args(["-d", "cuda"]);
         }
-        let mut child = no_window(cmd.arg("-o").arg(&work))
+        if !gpu {
+            // PyTorch / MKL read these at start-up.
+            let t = cpu_threads().to_string();
+            for v in ["OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"] {
+                cmd.env(v, &t);
+            }
+        }
+        let mut child = low_priority(cmd.arg("-o").arg(&work))
             .arg(&input)
             .env("PATH", child_path())
             .stdout(Stdio::null())

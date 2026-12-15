@@ -108,6 +108,8 @@ pub enum Cmd {
     Separate { song_id: String },
     /// Turn the built-in AirPlay receiver on or off.
     Airplay { on: bool },
+    /// Allow AI vocal removal to start while a song is playing.
+    SepWhileSinging { on: bool },
     /// Turn Bluetooth receive (Windows) on or off.
     Bluetooth { on: bool },
     /// Pull a paired phone's audio to the PC over Bluetooth (empty name = disconnect).
@@ -152,6 +154,9 @@ struct UserData {
     live_channel: u32,
     #[serde(default)]
     bluetooth: bool,
+    /// Let AI vocal removal run while someone is singing (off: jobs wait for a pause).
+    #[serde(default)]
+    sep_while_singing: bool,
 }
 
 /// A song whose audio still has to be decoded off the lock.
@@ -202,6 +207,8 @@ pub struct Core {
     pub demucs: Option<PathBuf>,
     /// CUDA GPU demucs runs on (None = CPU).
     pub demucs_gpu: Option<String>,
+    /// Start vocal-removal jobs even while a song plays (default off: they wait).
+    pub sep_while_singing: bool,
     // Software clock, used when no audio device is open so the TV and phones still work.
     vbase: f64,
     vstart: Option<Instant>,
@@ -253,6 +260,7 @@ impl Core {
             next_job: 1,
             demucs: None,
             demucs_gpu: None,
+            sep_while_singing: user.sep_while_singing,
             vbase: 0.0,
             vstart: None,
         };
@@ -279,6 +287,7 @@ impl Core {
             live_device: self.live_device.clone(),
             live_channel: self.live_channel,
             bluetooth: self.bluetooth.enabled,
+            sep_while_singing: self.sep_while_singing,
         };
         if let Ok(b) = serde_json::to_vec_pretty(&u) {
             let _ = std::fs::write(f, b);
@@ -402,6 +411,11 @@ impl Core {
                     }
                 }
                 self.save_user();
+            }
+            Cmd::SepWhileSinging { on } => {
+                self.sep_while_singing = on;
+                self.save_user();
+                self.touch();
             }
             Cmd::Bluetooth { on } => {
                 if on && !self.bluetooth.supported {
@@ -697,7 +711,18 @@ impl Core {
     }
 
     /// Next queued job, marked as running.
+    /// A song (or temporary song) is playing right now.
+    pub fn singing(&self) -> bool {
+        self.now.is_some() && self.playing
+    }
+
+    /// Next queued job. On a laptop without a GPU separation takes minutes of CPU, so by
+    /// default a new job only starts between songs; one that is already running continues
+    /// at low priority.
     pub fn take_job(&mut self) -> Option<Job> {
+        if !self.sep_while_singing && self.singing() {
+            return None;
+        }
         let j = self.jobs.iter_mut().find(|j| j.status == JobStatus::Queued)?;
         j.status = JobStatus::Running;
         let j = j.clone();
@@ -931,6 +956,10 @@ impl Core {
             "jobs": self.jobs,
             "separator": self.demucs.as_ref().map(|p| p.display().to_string()),
             "separator_gpu": self.demucs_gpu,
+            "separator_threads": crate::separate::cpu_threads(),
+            "sep_while_singing": self.sep_while_singing,
+            "sep_waiting": !self.sep_while_singing && self.singing()
+                && self.jobs.iter().any(|j| j.status == JobStatus::Queued),
             "upload_ok": self.music_dir.as_ref().map(|d| d.is_dir()).unwrap_or(false),
         })
     }
@@ -1116,6 +1145,28 @@ mod tests {
         // Turned off: queuing a Bluetooth song is refused.
         c.apply(Cmd::Bluetooth { on: false }, "c").unwrap();
         assert!(c.apply(Cmd::AddLive { source: "bluetooth".into(), title: "".into(), singer: "".into(), front: false }, "c").is_err());
+    }
+
+    #[test]
+    fn vocal_removal_waits_while_singing() {
+        let mut c = core();
+        c.jobs.push(Job {
+            id: 7, song_id: "s".into(), title: "T".into(), audio: PathBuf::from("/x.mp3"),
+            status: JobStatus::Queued, progress: 0.0, error: String::new(),
+        });
+        c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "A".into(), front: false }, "c").unwrap();
+        assert!(c.singing());
+        assert!(c.take_job().is_none());
+        assert_eq!(c.state_json()["sep_waiting"], true);
+        // Paused counts as a break.
+        c.apply(Cmd::Toggle, "c").unwrap();
+        assert!(!c.singing());
+        assert_eq!(c.take_job().map(|j| j.id), Some(7));
+        // Or allowed explicitly.
+        c.jobs[0].status = JobStatus::Queued;
+        c.apply(Cmd::Toggle, "c").unwrap();
+        c.apply(Cmd::SepWhileSinging { on: true }, "c").unwrap();
+        assert_eq!(c.take_job().map(|j| j.id), Some(7));
     }
 
     #[test]

@@ -25,7 +25,8 @@ interface State {
   now: Item | null; queue: Item[]; playing: boolean; loading: boolean; load_error: string; gain: number;
   phones: number; library_size: number; favorites: number; music_dir: string | null; audio_open: boolean;
   theme: string; live: string | null; airplay: Airplay; bluetooth: Bluetooth; live_device: string | null; live_channel: number;
-  jobs: Job[]; separator: string | null; separator_gpu: string | null; upload_ok: boolean;
+  jobs: Job[]; separator: string | null; separator_gpu: string | null; separator_threads: number;
+  sep_while_singing: boolean; sep_waiting: boolean; upload_ok: boolean;
 }
 interface Status {
   open: boolean; playing: boolean; position: number; duration: number; sample_rate: number;
@@ -428,7 +429,11 @@ function renderLive(s: State, prev: State | null) {
   $("airplay-wait-text").textContent = btWait ? `藍牙來歌：${s.bluetooth.connected ?? "手機"} · 插播`
     : `AirPlay 來歌${ap.title ? `：${ap.title}` : ""} · 插播`;
   if (ap.waiting && !prev?.airplay.waiting && s.live !== "airplay") toast("有手機在 AirPlay 播歌，按上方按鈕插播");
-  $("sep-info").textContent = s.separator ? `已找到 demucs，${s.separator_gpu ? `用顯示卡 ${s.separator_gpu}（高品質模型 htdemucs_ft）` : "用 CPU（較慢）"}。歌曲封面上按「去人聲」，或從手機上傳。`
+  const sepSinging = $<HTMLInputElement>("sep-singing");
+  if (document.activeElement !== sepSinging) sepSinging.checked = s.sep_while_singing;
+  $("sep-info").textContent = s.sep_waiting ? "正在唱歌，去人聲等這首唱完或暫停時再開始，避免搶走音訊需要的 CPU。"
+    : s.separator ? `已找到 demucs，${s.separator_gpu ? `用顯示卡 ${s.separator_gpu}（高品質模型 htdemucs_ft）`
+      : `用 CPU 的 ${s.separator_threads} 個執行緒、低優先權（一首 4 分鐘的歌估計要幾分鐘）`}。歌曲封面上按「去人聲」，或從手機上傳。`
     : "還沒裝 demucs，去人聲會失敗。安裝方法見 README「AI 去人聲」。";
   $("jobs").innerHTML = s.jobs.slice().reverse().map((j) => `
     <li><b>${esc(j.title)}</b><span class="${j.status === "failed" ? "warn" : "muted"}">${JOB_TEXT[j.status]}${
@@ -477,6 +482,7 @@ function addLive(source: "airplay" | "device" | "bluetooth") {
   send({ cmd: "add_live", source, singer: singer(), front: true }).then(() =>
     toast(source === "airplay" ? "已插播 AirPlay" : source === "bluetooth" ? "已插播藍牙" : "已插播外部音源"));
 }
+$("sep-singing").addEventListener("change", (e) => send({ cmd: "sep_while_singing", on: (e.target as HTMLInputElement).checked }));
 $("bt-on").addEventListener("change", (e) => send({ cmd: "bluetooth", on: (e.target as HTMLInputElement).checked }));
 $("btn-live-bt").onclick = () => addLive("bluetooth");
 $("bt-phones").addEventListener("click", (e) => {
