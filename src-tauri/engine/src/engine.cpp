@@ -12,6 +12,14 @@
 #define DR_WAV_IMPLEMENTATION
 #include "dr_wav.h"
 
+#if defined(_WIN32)
+#include <objbase.h>
+#endif
+#if defined(__WINDOWS_ASIO__)
+// From the ASIO SDK (asio.cpp, compiled in build.rs). ASIOError is a long.
+long ASIOControlPanel(void);
+#endif
+
 namespace kara {
 
 namespace {
@@ -50,20 +58,60 @@ int rt_live_callback(void* /*out*/, void* in, unsigned int frames, double /*time
 double midi_hz(int note) { return 440.0 * std::pow(2.0, (note - 69) / 12.0); }
 }  // namespace
 
-Engine::Engine() {
-  rt_ = std::make_unique<RtAudio>();
-  rt_->showWarnings(false);
+namespace {
+// Worker threads (phone server, ticker) may reach the engine before COM is set up on them.
+// The main thread already has an apartment (Tauri), where this call is a harmless no-op.
+void ensure_com() {
+#if defined(_WIN32)
+  static thread_local bool done = false;
+  if (!done) {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    done = true;
+  }
+#endif
 }
 
-Engine::~Engine() {
-  close_live_device();
-  close();
+RtAudio::Api api_from_name(const std::string& name) {
+  if (name.empty()) return RtAudio::UNSPECIFIED;
+  return RtAudio::getCompiledApiByName(name);
 }
 
-rust::Vec<DeviceInfo> Engine::list_devices() {
-  rust::Vec<DeviceInfo> out;
-  for (unsigned int id : rt_->getDeviceIds()) {
-    RtAudio::DeviceInfo d = rt_->getDeviceInfo(id);
+// Lower-latency APIs first: on Windows ASIO (the Yamaha driver) before WASAPI.
+std::vector<RtAudio::Api> ordered_apis() {
+  std::vector<RtAudio::Api> compiled;
+  RtAudio::getCompiledApi(compiled);
+  const RtAudio::Api pref[] = {RtAudio::WINDOWS_ASIO, RtAudio::WINDOWS_WASAPI, RtAudio::MACOSX_CORE,
+                               RtAudio::LINUX_ALSA, RtAudio::LINUX_PULSE, RtAudio::UNIX_JACK};
+  std::vector<RtAudio::Api> out;
+  for (RtAudio::Api a : pref)
+    if (std::find(compiled.begin(), compiled.end(), a) != compiled.end()) out.push_back(a);
+  return out;
+}
+
+// The API for external sources and the fallback for the main stream.
+std::string system_api_name() {
+  for (RtAudio::Api a : ordered_apis())
+    if (a != RtAudio::WINDOWS_ASIO && a != RtAudio::UNIX_JACK) return RtAudio::getApiName(a);
+  return "";
+}
+
+std::unique_ptr<RtAudio> make_rt(const std::string& api) {
+  auto rt = std::make_unique<RtAudio>(api_from_name(api));
+  rt->showWarnings(false);
+  return rt;
+}
+
+// "Speakers (Yamaha Steinberg USB Audio)" -> "Yamaha Steinberg USB Audio"
+std::string hardware_part(const std::string& name) {
+  const size_t a = name.find('(');
+  const size_t b = name.rfind(')');
+  if (a == std::string::npos || b == std::string::npos || b <= a + 1) return name;
+  return name.substr(a + 1, b - a - 1);
+}
+
+void fill_devices(RtAudio& rt, rust::Vec<DeviceInfo>& out) {
+  for (unsigned int id : rt.getDeviceIds()) {
+    RtAudio::DeviceInfo d = rt.getDeviceInfo(id);
     if (d.name.empty()) continue;
     DeviceInfo info;
     info.id = d.ID;
@@ -75,12 +123,57 @@ rust::Vec<DeviceInfo> Engine::list_devices() {
     info.preferred_rate = d.preferredSampleRate;
     out.push_back(std::move(info));
   }
+}
+}  // namespace
+
+Engine::Engine() {
+  ensure_com();
+  api_ = system_api_name();
+  rt_ = make_rt(api_);
+}
+
+Engine::~Engine() {
+  close_live_device();
+  close();
+}
+
+rust::Vec<rust::String> Engine::apis() {
+  rust::Vec<rust::String> out;
+  for (RtAudio::Api a : ordered_apis()) out.push_back(rust::String(RtAudio::getApiName(a)));
   return out;
 }
 
-rust::String Engine::open(uint32_t device_id, uint32_t sample_rate, uint32_t buffer_frames) {
+rust::String Engine::system_api() { return rust::String(system_api_name()); }
+
+rust::Vec<DeviceInfo> Engine::list_devices(rust::Str api) {
+  ensure_com();
+  rust::Vec<DeviceInfo> out;
+  std::string name(api.data(), api.size());
+  if (name.empty() || name == api_) {
+    // ASIO allows one driver per process: while it is open, only rt_ may talk to it
+    // (it then answers from its cached list).
+    fill_devices(*rt_, out);
+  } else {
+    if (name == "asio" && open_ && api_ == "asio") return out;
+    auto rt = make_rt(name);
+    fill_devices(*rt, out);
+  }
+  return out;
+}
+
+rust::String Engine::open(rust::Str api, uint32_t device_id, uint32_t sample_rate, uint32_t buffer_frames) {
+  ensure_com();
   close();
+  std::string want(api.data(), api.size());
+  if (want.empty()) want = api_;
+  if (want != api_ || !rt_) {
+    rt_.reset();  // release an ASIO driver before another instance probes
+    rt_ = make_rt(want);
+    api_ = want;
+  }
+  in_name_.clear();
   RtAudio::DeviceInfo d = rt_->getDeviceInfo(device_id);
+  if (d.name.empty()) return rust::String("找不到這個音訊裝置，請按 ↻ 重新整理");
   if (d.outputChannels < 2) return rust::String("這個裝置沒有立體聲輸出");
 
   RtAudio::StreamParameters out_p;
@@ -88,19 +181,46 @@ rust::String Engine::open(uint32_t device_id, uint32_t sample_rate, uint32_t buf
   out_p.nChannels = 2;
   out_p.firstChannel = 0;
 
+  // ASIO and Core Audio show one device with inputs and outputs. WASAPI lists the
+  // capture endpoint ("Line (URX22C)") separately from the render one ("Speakers (URX22C)"),
+  // so pick the capture endpoint of the same hardware for the mics.
   RtAudio::StreamParameters in_p;
-  in_channels_ = std::min<uint32_t>(2, d.inputChannels);
   in_p.deviceId = device_id;
-  in_p.nChannels = in_channels_;
   in_p.firstChannel = 0;
+  uint32_t in_avail = d.inputChannels;
+  if (in_avail == 0 && api_ == "wasapi") {
+    const std::string hw = hardware_part(d.name);
+    for (unsigned int id : rt_->getDeviceIds()) {
+      RtAudio::DeviceInfo c = rt_->getDeviceInfo(id);
+      if (c.inputChannels > 0 && c.outputChannels == 0 && hardware_part(c.name) == hw) {
+        in_p.deviceId = id;
+        in_avail = c.inputChannels;
+        in_name_ = c.name;
+        break;
+      }
+    }
+  }
+  in_channels_ = std::min<uint32_t>(2, in_avail);
+  in_p.nChannels = in_channels_;
 
   RtAudio::StreamOptions opts;
+  // ASIO ignores MINIMIZE_LATENCY (the driver's own buffer setting wins); Core Audio and
+  // ALSA use it to keep the fewest periods.
   opts.flags = RTAUDIO_MINIMIZE_LATENCY | RTAUDIO_SCHEDULE_REALTIME;
   opts.streamName = "Kara";
 
   unsigned int frames = buffer_frames;
   RtAudioErrorType err = rt_->openStream(&out_p, in_channels_ ? &in_p : nullptr, RTAUDIO_FLOAT32,
                                          sample_rate, &frames, &rt_callback, this, &opts);
+  if (err != RTAUDIO_NO_ERROR && in_channels_) {
+    // Some setups refuse duplex (e.g. a WASAPI capture endpoint in use elsewhere): play anyway.
+    std::string first = rt_->getErrorText();
+    in_channels_ = 0;
+    in_name_.clear();
+    frames = buffer_frames;
+    err = rt_->openStream(&out_p, nullptr, RTAUDIO_FLOAT32, sample_rate, &frames, &rt_callback, this, &opts);
+    if (err != RTAUDIO_NO_ERROR) return rust::String("開啟失敗：" + first);
+  }
   if (err != RTAUDIO_NO_ERROR) return rust::String("開啟失敗：" + rt_->getErrorText());
 
   sample_rate_ = sample_rate;
@@ -112,6 +232,16 @@ rust::String Engine::open(uint32_t device_id, uint32_t sample_rate, uint32_t buf
   }
   open_ = true;
   return rust::String();
+}
+
+rust::String Engine::control_panel() {
+#if defined(__WINDOWS_ASIO__)
+  if (api_ != "asio" || !open_) return rust::String("先用 ASIO 開啟裝置，才能打開驅動程式設定");
+  if (ASIOControlPanel() != 0) return rust::String("這個 ASIO 驅動沒有設定視窗");
+  return rust::String();
+#else
+  return rust::String("只有 Windows 的 ASIO 驅動有設定視窗");
+#endif
 }
 
 void Engine::close() {
@@ -262,6 +392,8 @@ EngineStatus Engine::status() const {
   s.latency_state = lat_state_.load();
   s.latency_ms = lat_ms_.load();
   s.xruns = xruns.load();
+  s.api = rust::String(api_);
+  s.input_name = rust::String(in_name_);
   return s;
 }
 
@@ -435,13 +567,14 @@ rust::String Engine::open_live_device(uint32_t device_id, uint32_t first_channel
   close_live_device();
   // On Windows this is WASAPI even when the main stream uses ASIO later: opening an
   // input on an output-only device gives WASAPI loopback (what Windows plays there).
-  rt_live_ = std::make_unique<RtAudio>();
-  rt_live_->showWarnings(false);
+  ensure_com();
+  rt_live_ = make_rt(system_api_name());
   RtAudio::DeviceInfo d = rt_live_->getDeviceInfo(device_id);
   if (d.name.empty()) return rust::String("找不到這個外部音源裝置");
 #if defined(__WINDOWS_WASAPI__)
   const bool loopback = d.inputChannels == 0 && d.outputChannels >= 2;
-  if (loopback && open_ && rt_->getDeviceInfo(device_id).name == d.name)
+  // With ASIO, Kara's own sound bypasses the Windows mixer, so only WASAPI can loop back on itself.
+  if (loopback && open_ && api_ == "wasapi" && rt_->getDeviceInfo(device_id).name == d.name)
     return rust::String("這是 Kara 自己出聲的裝置，錄它會錄到自己的聲音。請選另一個裝置（例如 VB-Cable）。");
   const uint32_t avail = loopback ? d.outputChannels : d.inputChannels;
 #else
@@ -482,6 +615,7 @@ rust::String Engine::open_live_device(uint32_t device_id, uint32_t first_channel
 
 void Engine::close_live_device() {
   if (!rt_live_) return;
+  ensure_com();
   if (rt_live_->isStreamOpen()) {
     if (rt_live_->isStreamRunning()) rt_live_->stopStream();
     rt_live_->closeStream();

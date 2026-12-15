@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include "rust/cxx.h"
@@ -29,10 +30,17 @@ class Engine {
   Engine();
   ~Engine();
 
-  rust::Vec<DeviceInfo> list_devices();
+  // Audio APIs compiled in, best first: Windows "asio", "wasapi"; macOS "core"; Linux "alsa".
+  rust::Vec<rust::String> apis();
+  // The API used for everything except the main stream (external sources): WASAPI on Windows.
+  rust::String system_api();
+  // Devices of one API ("" = the API of the main stream). Ids are only valid for that API.
+  rust::Vec<DeviceInfo> list_devices(rust::Str api);
   // Returns an empty string on success, otherwise a readable error.
-  rust::String open(uint32_t device_id, uint32_t sample_rate, uint32_t buffer_frames);
+  rust::String open(rust::Str api, uint32_t device_id, uint32_t sample_rate, uint32_t buffer_frames);
   void close();
+  // Opens the ASIO driver's own settings window (buffer size lives there). Empty on success.
+  rust::String control_panel();
 
   rust::String load_wav(rust::Str path);
   // Decoded audio from the Rust side (any format), interleaved, any channel count / rate.
@@ -77,6 +85,8 @@ class Engine {
  private:
 
   std::unique_ptr<RtAudio> rt_;
+  std::string api_;  // API of rt_
+  std::string in_name_;  // WASAPI: the capture endpoint paired with the output
   uint32_t sample_rate_ = 48000;
   uint32_t buffer_frames_ = 128;
   uint32_t in_channels_ = 0;
