@@ -1,7 +1,7 @@
 //! Song library: UltraStar song packs (preferred, they carry pitch), plain audio files
 //! with a same-name .lrc, and two synthesised demo songs.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -37,9 +37,13 @@ pub struct Song {
 
 #[derive(Serialize, Clone, Debug)]
 pub struct SongPub {
+    pub rank:String,
+    pub rank_info:String,
+    pub language: &'static str,
     pub id: String,
     pub title: String,
     pub artist: String,
+    pub artist_names: Vec<String>,
     pub demo: bool,
     pub lyrics: bool,
     pub format: &'static str,
@@ -53,11 +57,21 @@ pub struct SongPub {
 }
 
 impl Song {
+    pub fn language(&self) -> &'static str {
+        if !self.id.starts_with('k') { return ""; }
+        let Some(name) = self.audio.as_deref().and_then(Path::file_name).and_then(|n| n.to_str()) else { return ""; };
+        if name.contains("-粤语") || name.contains("-粵語") { "粵語" }
+        else if name.contains("-国语") || name.contains("-國語") { "國語" }
+        else { "" }
+    }
+
     pub fn public(&self, fav: bool) -> SongPub {
         SongPub {
+            rank:String::new(),rank_info:String::new(),language: self.language(),
             id: self.id.clone(),
             title: self.title.clone(),
             artist: self.artist.clone(),
+            artist_names: Vec::new(),
             demo: self.demo.is_some(),
             lyrics: !matches!(self.lyrics, Lyrics::None),
             format: match self.lyrics {
@@ -90,7 +104,11 @@ impl Song {
 
 pub fn scan(dir: &Path) -> Vec<Song> {
     let mut files = Vec::new();
-    walk(dir, 0, &mut files);
+    let mut videos = HashMap::new();
+    walk(dir, 0, &mut files, &mut videos);
+    // Optional one-time title corrections, keyed by exact filename. Never rename downloads.
+    let corrections = std::fs::read_to_string(dir.join("Kara-titles.tsv")).unwrap_or_default();
+    let titles: HashMap<_,_> = corrections.lines().filter_map(|l| l.split_once('\t')).collect();
     files.sort();
     let mut songs = Vec::new();
     let mut used: HashSet<PathBuf> = HashSet::new();
@@ -130,6 +148,22 @@ pub fn scan(dir: &Path) -> Vec<Song> {
             video_gap: us.video_gap,
             pitch: us.lines.iter().any(|l| l.iter().any(|n| n.kind != 'F')),
             added: mtime(f),
+        });
+    }
+
+    // Standalone karaoke videos have their own audio and normally burnt-in lyrics.
+    for f in files.iter().filter(|f| has_ext(f, crate::ktv::EXT)) {
+        if used.contains(f) { continue; }
+        let Some(&added) = videos.get(f) else { continue };
+        let (artist, mut title) = crate::ktv::tags(&stem(f));
+        if let Some(name) = f.file_name().and_then(|n| n.to_str()).and_then(|n| titles.get(n)) {
+            title = name.to_string();
+        }
+        songs.push(Song {
+            id: format!("k{:015x}", fnv(&f.to_string_lossy()) >> 4),
+            title, artist, audio: Some(f.clone()), demo: None, lyrics: Lyrics::None,
+            cover: None, video: Some(f.clone()), video_gap: 0.0, instrumental: false,
+            pitch: false, added,
         });
     }
 
@@ -189,21 +223,41 @@ fn is_paired_backing(f: &Path) -> bool {
     AUDIO_EXT.iter().any(|e| f.with_file_name(format!("{orig}.{e}")).is_file())
 }
 
-fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>, videos: &mut HashMap<PathBuf,u64>) {
     if depth > 4 {
         return;
     }
     let Ok(rd) = std::fs::read_dir(dir) else { return };
+    // Windows exposes size and timestamps with the directory entry. Snapshot
+    // transfer markers in the same pass instead of opening each file 3 times.
+    let mut pending = HashSet::new();
+    let mut candidates = Vec::new();
     for e in rd.flatten() {
-        let p = e.path();
-        let hidden = p.file_name().and_then(|n| n.to_str()).map(|n| n.starts_with('.')).unwrap_or(false);
-        if hidden {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.') { continue; }
+        if let Some(file) = name.strip_suffix(".BaiduPCS-Go-downloading") {
+            pending.insert(dir.join(file));
             continue;
         }
-        if p.is_dir() {
-            walk(&p, depth + 1, out);
+        let p = e.path();
+        let Ok(kind) = e.file_type() else { continue };
+        if kind.is_dir() {
+            walk(&p, depth + 1, out, videos);
+        } else if has_ext(&p, crate::ktv::EXT) {
+            let Ok(m) = e.metadata() else { continue };
+            if m.len() == 0 { continue; }
+            let added = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs()).unwrap_or(0);
+            candidates.push((p, added));
         } else if has_ext(&p, AUDIO_EXT) || has_ext(&p, &["txt"]) {
             out.push(p);
+        }
+    }
+    for (path, added) in candidates {
+        if !pending.contains(&path) {
+            videos.insert(path.clone(), added);
+            out.push(path);
         }
     }
 }

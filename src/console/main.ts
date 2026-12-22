@@ -4,15 +4,20 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import "./console.css";
+import { startAudio, type Device } from "./audio";
 import "./themes.css";
+import "../shared/picker.js";
+import "../shared/picker.css";
+import "../shared/records.css";
 import { artHtml, artSlot } from "../shared/art";
 import { THEMES, applyTheme, applyCachedTheme, setAmbient } from "../shared/theme";
 
 applyCachedTheme();
 
 interface SongPub {
-  id: string; title: string; artist: string; demo: boolean; lyrics: boolean; format: string;
-  cover: boolean; video: boolean; instrumental: boolean; pitch: boolean; fav: boolean; live?: boolean;
+  rank?:string; rank_info?:string;
+  id: string; title: string; artist: string; artist_names?: string[]; demo: boolean; lyrics: boolean; format: string;
+  language: string; cover: boolean; video: boolean; instrumental: boolean; pitch: boolean; fav: boolean; live?: boolean;
 }
 interface Airplay { enabled: boolean; running: boolean; error: string; name: string; title: string; artist: string; waiting: boolean }
 interface Bluetooth {
@@ -20,10 +25,10 @@ interface Bluetooth {
   waiting: boolean; cable: string; default_out: string; route_ok: boolean; notice: string;
 }
 interface Job { id: number; song_id: string; title: string; status: "queued" | "running" | "done" | "failed"; progress: number; error: string }
-interface Item { qid: number; singer: string; from: string; song: SongPub | null }
+interface Item { qid: number; singer: string; avatar: string; from: string; song: SongPub | null }
 interface State {
-  now: Item | null; queue: Item[]; playing: boolean; loading: boolean; load_error: string; gain: number;
-  phones: number; library_size: number; favorites: number; music_dir: string | null; audio_open: boolean;
+  now: Item | null; queue: Item[]; playing: boolean; loading: boolean; dual: boolean; original: boolean; load_error: string; gain: number;
+  phones: number; art_revision?: number; library_size: number; favorites: number; music_dir: string | null; audio_open: boolean;
   theme: string; live: string | null; airplay: Airplay; bluetooth: Bluetooth; live_device: string | null; live_channel: number;
   jobs: Job[]; separator: string | null; separator_gpu: string | null; separator_threads: number;
   sep_while_singing: boolean; sep_waiting: boolean; upload_ok: boolean;
@@ -35,7 +40,6 @@ interface Status {
   live: boolean; live_fill_ms: number; live_level: number; live_underruns: number; live_device: boolean;
   api: string; input_name: string;
 }
-interface Device { id: number; name: string; inputs: number; outputs: number; default_out: boolean }
 interface PhoneInfo { ok: boolean; url: string; qr_svg: string; error: string; local_base: string; key: string }
 interface TvStatus { mode: "fullscreen" | "preview" | "none"; monitor?: string; monitors: number }
 interface Artist { name: string; count: number; cover: string | null }
@@ -92,9 +96,9 @@ function singer() {
   return $<HTMLInputElement>("singer").value.trim();
 }
 
-function addSong(id: string, title: string, front = false) {
-  send({ cmd: "add", song_id: id, singer: singer(), front });
-  toast(`${front ? "已插播" : "已點"}：${title}`);
+function addSong(id: string, title: string) {
+  send({ cmd: "add", song_id: id, singer: singer(), front: false });
+  toast(`已點：${title}`);
 }
 
 function queued(id: string) {
@@ -113,6 +117,7 @@ const PAGES: Record<string, { title: string; sub: string; view: string }> = {
 };
 
 function go(p: string, opts: { artist?: string; keepSearch?: boolean } = {}) {
+  clearTimeout(searchTimer);
   page = p;
   pageIndex = 0;
   if (opts.artist !== undefined) artistFilter = opts.artist;
@@ -127,31 +132,71 @@ function go(p: string, opts: { artist?: string; keepSearch?: boolean } = {}) {
   render();
 }
 
-async function fetchSongs(view: string, q = "", artist = ""): Promise<SongPub[]> {
-  return invoke<SongPub[]>("library", { q, view, artist });
+const facets:Record<string,string> = {
+  lang:"全部語言|zh:國語|yue:粵語",
+  kind:"歌手分組|male:男歌手|female:女歌手|band:樂團組合|duet:合作歌手|other:未分類",
+  style:"全部風格|love:情歌選唱|duo:合唱對唱|rock:搖滾選唱|rnb:R&B 選唱|dance:舞曲選唱|folk:民謠選唱|chinese:中國風|rap:說唱|film:影視歌曲|live:現場版|pop:其他流行",
+  era:"全部年代|pre80:1980 前|1980:80 年代|1990:90 年代|2000:00 年代|2010:10 年代|2020:20 年代|undated:年代待考",
+  hot:"熱門優先|ktv:KTV 點播榜|charts:有榜單紀錄|unranked:暫無排名"
+};
+const chosen:Record<string,string>={};
+const groupFilter=()=>Object.values(chosen).filter(Boolean).join("|");
+function groupBar() {
+  const tools=document.createElement("div");
+  tools.className="group-tools";
+  for(const [key,choices] of Object.entries(facets)){
+    const [intro,...values]=choices.split("|");
+    const select=document.createElement("select");
+    select.setAttribute("aria-label",intro);
+    select.dataset.group=key;
+    select.add(new Option(intro,""));
+    for(const value of values){
+      const [id,name]=value.split(":");
+      select.add(new Option(name,id));
+    }
+    select.value=chosen[key]||"";
+    select.classList.toggle("active",!!select.value);
+    select.onchange=()=>{chosen[key]=select.value; pageIndex=0;void render();};
+    tools.append(select);
+  }
+  const reset=document.createElement("button");
+  reset.textContent="重設";
+  reset.onclick=()=>{for(const k of Object.keys(chosen))delete chosen[k];pageIndex=0;void render();};
+  tools.append(reset);
+  $("grid").before(tools);
+  document.dispatchEvent(new Event("kara-sync"));
+}
+interface Results<T> { total: number; items: T[] }
+function fetchSongs(view: string, q = "", artist = "", offset = 0, limit = 24, filters="") {
+  return invoke<Results<SongPub>>("library", { q, view, artist, offset, limit, filters });
+}
+function fetchArtists(offset = 0, limit = 0, filters="") {
+  return invoke<Results<Artist>>("artists", { offset, limit, filters });
 }
 
 function songCard(s: SongPub): string {
   const badges = [
     s.format === "ultrastar" ? '<span class="badge-s lime">歌譜</span>' : s.lyrics ? '<span class="badge-s">歌詞</span>' : "",
-    s.video ? '<span class="badge-s">MV</span>' : "",
+    s.format==="bilibili" ? '<span class="badge-s">B 站</span>' : s.id.startsWith("k") ? '<span class="badge-s lime">KTV</span>' : s.video ? '<span class="badge-s">MV</span>' : "",
     s.demo ? '<span class="badge-s">示範</span>' : "",
+    s.language ? '<span class="badge-s">' + esc(s.language) + '</span>' : "",
     s.instrumental && !s.demo ? '<span class="badge-s">伴奏</span>' : "",
   ].join("");
   const job = state?.jobs.find((j) => j.song_id === s.id && (j.status === "queued" || j.status === "running"));
-  const sep = s.demo || s.instrumental ? "" : job
+  const sep = s.format==="bilibili" || s.demo || s.instrumental || s.id.startsWith("k") ? "" : job
     ? `<span class="sep-btn busy">去人聲 ${job.status === "running" ? Math.round(job.progress * 100) + "%" : "排隊中"}</span>`
     : `<button class="sep-btn" data-sep="${s.id}" title="用 AI 去掉原唱人聲，做成伴奏">去人聲</button>`;
   return `
-  <div class="card">
-    <div class="cover" data-play="${s.id}" data-title="${esc(s.title)}">
+  <div class="card record">
+    <div class="cover" title="加入已點" data-add="${s.id}" data-title="${esc(s.title)}">
       ${art(s)}
+      ${s.rank?'<span class="chart-label" title="'+esc(s.rank_info||s.rank)+'">'+esc(s.rank)+'</span>':""}
       <div class="badges">${badges}</div>
       <button class="heart ${s.fav ? "on" : ""}" data-fav="${s.id}" title="收藏">${ICON.heart}</button>
-      <span class="play-dot">${ICON.play}</span>
+
       ${sep}
     </div>
-    <div class="body">
+    <div class="body" data-add="${s.id}" data-title="${esc(s.title)}">
       <div class="meta"><div class="t">${esc(s.title)}</div><div class="a">${esc(s.artist || "未知歌手")}</div></div>
       <button class="add ${queued(s.id) ? "done" : ""}" data-add="${s.id}" data-title="${esc(s.title)}" title="加入已點">${queued(s.id) ? ICON.check : ICON.plus}</button>
     </div>
@@ -159,6 +204,17 @@ function songCard(s: SongPub): string {
 }
 
 /** How many cards of a given aspect fit the box without scrolling. */
+function squareGrid(grid:HTMLElement) {
+  const w = grid.clientWidth - 12, h = grid.clientHeight - 12;
+  const cols = Math.max(1,Math.floor((w+16)/Math.min(186,Math.max(155,h+16))));
+  const size = (w+16)/cols-16;
+  const rows = Math.max(1,Math.floor((h+16)/Math.min(size+16,174)));
+  const side = Math.floor(Math.min(size, (h+16)/rows-16));
+  grid.style.setProperty("--side",Math.max(110,side)+"px");
+  grid.classList.add("squares");
+  return {cols,per:cols*rows};
+}
+
 function fit(box: HTMLElement, minW: number, aspect: number, extraH: number, gap = 16) {
   const w = box.clientWidth, h = box.clientHeight;
   const cols = Math.max(1, Math.floor((w + gap) / (minW + gap)));
@@ -169,36 +225,55 @@ function fit(box: HTMLElement, minW: number, aspect: number, extraH: number, gap
 }
 
 let renderSeq = 0;
-async function render() {
+async function render(): Promise<void> {
   const seq = ++renderSeq;
   const c = $("content");
+  if (page === "bili") return renderBili(c);
   if (page === "home") return renderHome(c, seq);
   if (page === "artists") return renderArtists(c, seq);
 
   const meta = PAGES[page] ?? PAGES.all;
   const q = page === "search" ? $<HTMLInputElement>("search").value : "";
-  const songs = await fetchSongs(meta.view, q, artistFilter);
-  if (seq !== renderSeq) return;
   const title = page === "artist" ? `${artistFilter} 專場` : page === "search" ? `搜尋「${q}」` : meta.title;
-  const sub = page === "search" ? `找到 ${songs.length} 首` : meta.sub;
+  const sub = page === "search" ? `搜尋中…` : meta.sub;
   c.innerHTML = `
     <div class="section-h">
       <div><h2>${esc(title)}</h2><div class="sub">${esc(sub)}</div></div>
       <div class="pager" id="pager"></div>
     </div>
     <div class="grid" id="grid"></div>`;
+  if (page === "search") {
+    const b=document.createElement("button");
+    b.className="pill bili";
+    b.textContent="去 B 站搜";
+    b.onclick=openBili;
+    c.querySelector(".section-h")!.insertBefore(b,$("pager"));
+  }
+  const grouped=page==="all" || page==="artist";
+  if (grouped) groupBar();
+  if (page==="artist"){
+    const back=document.createElement("button");
+    back.className="pill";back.textContent="‹ 返回歌手";
+    back.onclick=()=>go("artists");
+    c.querySelector(".section-h")!.prepend(back);
+  }
   const grid = $("grid");
+  const { cols, per } = squareGrid(grid);
+  const { items: songs, total } = await fetchSongs(meta.view, q, artistFilter, pageIndex * per, per,grouped?groupFilter():"");
+  if (seq !== renderSeq) return;
+  if (total && !songs.length) { pageIndex = 0; await render(); return; }
+  if (grouped) c.querySelector(".sub")!.textContent=total+" 首 · 點播榜優先，年代參考專輯與榜年，曲風含歌手選集";
+  if (page === "search") c.querySelector(".sub")!.textContent = "找到 " + total + " 首";
   if (!songs.length) {
     grid.outerHTML = `<div class="empty"><b>這裡還沒有歌曲</b><span>${
-      page === "fav" ? "在歌曲封面右上角點愛心收藏" : page === "recent" ? "唱過的歌會出現在這裡" : "到「聲音設定 → 歌庫」選擇歌庫資料夾"
+      grouped && groupFilter() ? "沒有符合條件的歌曲，請重設或放寬篩選" : page === "search" ? "本機沒有找到，按上方「去 B 站搜」選擇影片即可排隊" : page === "fav" ? "在歌曲封面右上角點愛心收藏" : page === "recent" ? "唱過的歌會出現在這裡" : "到「聲音設定 → 歌庫」選擇歌庫資料夾"
     }</span></div>`;
     return;
   }
-  const { cols, per } = fit(grid, 190, 1.5, 58);
   grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
-  const pages = Math.ceil(songs.length / per);
+  const pages = Math.ceil(total / per);
   pageIndex = Math.min(pageIndex, pages - 1);
-  grid.innerHTML = songs.slice(pageIndex * per, pageIndex * per + per).map(songCard).join("");
+  grid.innerHTML = songs.map(songCard).join("");
   renderPager(pages);
 }
 
@@ -211,7 +286,8 @@ function renderPager(pages: number) {
 }
 
 async function renderHome(c: HTMLElement, seq: number) {
-  const [all, recent, artists] = await Promise.all([fetchSongs("all"), fetchSongs("recent"), invoke<Artist[]>("artists")]);
+  const [catalog, history, artists] = await Promise.all([fetchSongs("all"), fetchSongs("recent"), fetchArtists()]);
+  const all = catalog.items, recent = history.items;
   if (seq !== renderSeq) return;
   const featured = state?.now?.song ?? recent[0] ?? all.find((s) => !s.demo) ?? all[0];
   const same = all.filter((s) => featured && s.artist === featured.artist && s.id !== featured.id).slice(0, 3).map((s) => s.title);
@@ -223,52 +299,55 @@ async function renderHome(c: HTMLElement, seq: number) {
         <h1>${esc(featured?.title ?? "歡迎來到 Kara")}</h1>
         <div class="sub">${esc(featured ? featured.artist + (same.length ? " · " + same.join(" · ") : "") : "先到聲音設定選擇歌庫資料夾")}</div>
         ${featured ? `<div class="acts"><button class="btn-lime" data-add="${featured.id}" data-title="${esc(featured.title)}">點這首</button>${
-          featured.artist ? `<button class="btn-soft" data-artist="${esc(featured.artist)}">${esc(featured.artist)} 專場</button>` : ""}</div>` : ""}
+          (featured.artist_names ?? []).map(name => `<button class="btn-soft" data-artist="${esc(name)}">${esc(name)} 專場</button>`).join("")}</div>` : ""}
       </div>
       <div class="col">
-        <button class="tile teal" data-go="artists"><div class="ti">${ICON.people}${ICON.arrow}</div><h3>歌手選歌</h3><p>${artists.length} 位歌手</p></button>
+        <button class="tile teal" data-go="artists"><div class="ti">${ICON.people}${ICON.arrow}</div><h3>歌手選歌</h3><p>${artists.total} 位歌手</p></button>
         <button class="tile qr" data-open="phone"><div class="qr">${phone?.qr_svg ?? ""}</div><div><h3>掃碼點歌</h3><p>手機連同一個 Wi-Fi<br/>就能點歌和控制</p></div></button>
       </div>
       <div class="col">
-        <button class="tile lime" data-go="all"><div class="ti">${ICON.notes}${ICON.arrow}</div><h3>全部歌曲</h3><p>${all.length} 首可唱</p></button>
+        <button class="tile lime" data-go="all"><div class="ti">${ICON.notes}${ICON.arrow}</div><h3>分類點歌</h3><p>${catalog.total} 首可唱</p></button>
         <div class="row2">
-          <button class="tile indigo small" data-go="recent"><div class="ti">${ICON.clock}</div><h3>最近唱過</h3><p>${recent.length} 首</p></button>
+          <button class="tile indigo small" data-go="recent"><div class="ti">${ICON.clock}</div><h3>最近唱過</h3><p>${history.total} 首</p></button>
           <button class="tile rose small" data-go="fav"><div class="ti">${ICON.heart}</div><h3>我的收藏</h3><p>${state?.favorites ?? 0} 首</p></button>
         </div>
       </div>
     </div>
-    <div class="section-h"><div><h2>開口就會唱</h2><div class="sub">${recent.length ? "最近常唱的和新加入的歌" : "從這裡挑一首開始"}</div></div>
+    <div class="section-h"><div><h2>開口就會唱</h2><div class="sub">${recent.length ? "最近唱過和榜單熱門歌曲" : "從這裡挑一首開始"}</div></div>
       <button class="more" data-go="all">全部歌曲 →</button></div>
     <div class="grid one-row" id="grid"></div>`;
   const grid = $("grid");
-  const cols = Math.max(1, Math.floor((grid.clientWidth + 16) / (190 + 16)));
+  const cols = Math.max(1, Math.ceil((grid.clientWidth + 16) / Math.min(240,Math.max(152,innerHeight-528))));
   const per = cols;
   grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
   const pick: SongPub[] = [];
-  for (const s of [...recent, ...all]) if (!pick.some((p) => p.id === s.id)) pick.push(s);
+  for (const s of [...recent, ...all.filter(s => !s.demo), ...all.filter(s => s.demo)]) if (!pick.some((p) => p.id === s.id)) pick.push(s);
   grid.innerHTML = pick.slice(0, per).map(songCard).join("");
 }
 
 async function renderArtists(c: HTMLElement, seq: number) {
-  const artists = await invoke<Artist[]>("artists");
-  if (seq !== renderSeq) return;
   c.innerHTML = `
     <div class="section-h"><div><h2>按歌手點歌</h2><div class="sub">點進專場，挑一首最想唱的</div></div><div class="pager" id="pager"></div></div>
     <div class="grid" id="grid"></div>`;
+  groupBar();
   const grid = $("grid");
+  const { cols, per } = squareGrid(grid);
+  const { items: artists, total } = await fetchArtists(pageIndex * per, per,groupFilter());
+  if (seq !== renderSeq) return;
+  c.querySelector(".sub")!.textContent=total+" 位 · 按符合條件的熱門曲目排序";
+  if (total && !artists.length) { pageIndex = 0; await render(); return; }
   if (!artists.length) {
-    grid.outerHTML = '<div class="empty"><b>還沒有歌手資料</b><span>歌曲檔名用「歌手 - 歌名」，或用 UltraStar 歌包</span></div>';
+    grid.outerHTML = '<div class="empty"><b>沒有符合條件的歌手</b><span>請重設或放寬篩選</span></div>';
     return;
   }
-  const { cols, per } = fit(grid, 200, 1.3, 0);
   grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
-  const pages = Math.ceil(artists.length / per);
+  const pages = Math.ceil(total / per);
   pageIndex = Math.min(pageIndex, pages - 1);
-  grid.innerHTML = artists.slice(pageIndex * per, pageIndex * per + per).map((a) => `
-    <div class="card artist-card"><div class="cover" data-artist="${esc(a.name)}">
+  grid.innerHTML = artists.map((a) => `
+    <button class="card artist-card portrait" data-artist="${esc(a.name)}"><div class="cover">
       ${art(a.cover ? { id: a.cover, title: a.name, cover: true } : { id: "artist:" + a.name, title: a.name })}
       <div class="name"><b>${esc(a.name)}</b><span>${a.count} 首</span></div>
-    </div></div>`).join("");
+    </div></button>`).join("");
   renderPager(pages);
 }
 
@@ -276,16 +355,25 @@ async function renderArtists(c: HTMLElement, seq: number) {
 
 $("content").addEventListener("click", (e) => {
   const el = e.target as HTMLElement;
+  const online = el.closest<HTMLButtonElement>("[data-bv]");
+  if (online) {
+    const search=currentSearch;
+    if (page!=="bili" || !search || search.sending) return;
+    const id=online.dataset.bv!;
+    if (search.multi) {
+      if (!search.selected.delete(id)) search.selected.set(id,online.title);
+      renderBili($("content"));
+    } else void requestBili(id,online.title);
+    return;
+  }
   const sepBtn = el.closest<HTMLElement>("[data-sep]");
   if (sepBtn) { send({ cmd: "separate", song_id: sepBtn.dataset.sep }).then(() => toast("開始去人聲，完成後自動換成伴奏")); return; }
   const fav = el.closest<HTMLElement>("[data-fav]");
   if (fav) { send({ cmd: "favorite", song_id: fav.dataset.fav }).then(() => render()); return; }
   const add = el.closest<HTMLElement>("[data-add]");
   if (add) { addSong(add.dataset.add!, add.dataset.title ?? ""); return; }
-  const play = el.closest<HTMLElement>("[data-play]");
-  if (play) { addSong(play.dataset.play!, play.dataset.title ?? "", true); return; }
   const ar = el.closest<HTMLElement>("[data-artist]");
-  if (ar) { go("artist", { artist: ar.dataset.artist! }); return; }
+  if (ar) { if(page!=="artists")for(const k of Object.keys(chosen))delete chosen[k]; go("artist", { artist: ar.dataset.artist! }); return; }
   const g = el.closest<HTMLElement>("[data-go]");
   if (g) { go(g.dataset.go!); return; }
   if (el.closest("[data-open=phone]")) openDrawer("phone");
@@ -296,12 +384,119 @@ $("nav").addEventListener("click", (e) => {
   if (b?.dataset.page) go(b.dataset.page);
 });
 
+async function requestBili(link:string,title=""){
+  try {
+    await invoke("command",{cmd:{cmd:"add_bili",link,title,singer:singer(),front:false}});
+    toast("已點 · "+(title || "B 站影片"));
+  } catch(e){toast(String(e));}
+}
+type VideoRow = [id:string, title:string, cover:string, duration:string, author:string];
+type BiliSearch = {
+  query:string; rows?:VideoRow[]; error?:string;
+  multi:boolean; selected:Map<string,string>; sending?:boolean;
+};
+let autoKtv=store.get("kara.bili.ktv")!=="0";
+async function queueSelection(search:BiliSearch) {
+  if (search.sending || !search.selected.size) return;
+  search.sending=true;
+  const items=[...search.selected];
+  try {
+    await invoke("command",{cmd:{cmd:"add_bili_batch",items,singer:singer()}});
+    search.selected.clear();
+    search.multi=false;
+    toast("已按順序點播 "+items.length+" 首");
+  } catch(e) { toast(String(e)); }
+  finally {
+    search.sending=false;
+    if (page==="bili" && currentSearch===search) renderBili($("content"));
+  }
+}
+let currentSearch:BiliSearch | undefined;
+
+async function openBili(){
+  const q=$<HTMLInputElement>("search").value.trim();
+  if (/^(BV[a-zA-Z0-9]{10}$|https:\/\/)/.test(q)) {void requestBili(q);return;}
+  const raw=q || "伴奏";
+  const query=autoKtv && !/ktv/i.test(raw.normalize("NFKC")) ? raw+" KTV" : raw;
+  if (currentSearch?.query===query && !currentSearch.error && !currentSearch.rows) {
+    go("bili",{keepSearch:true});
+    return;
+  }
+  const search:BiliSearch={query,multi:false,selected:new Map()};
+  currentSearch=search;
+  go("bili",{keepSearch:true});
+  try {
+    search.rows=await invoke<VideoRow[]>("bili_search",{query});
+  } catch (e) {search.error=String(e);}
+  if (page==="bili" && currentSearch===search) void render();
+}
+
+function renderBili(c:HTMLElement){
+  const search=currentSearch!;
+  const {rows,query,error}=search;
+  const count=search.selected.size;
+  const hint=search.multi ? "按選取順序加入隊尾 · 可跨頁選擇" : error ? "搜尋暫時不可用" : rows ? "B 站 · "+rows.length+" 個影片　點選影片加入已點歌曲" : "正在搜尋 B 站…";
+  c.innerHTML=`<div class="section-h online-head">
+    <div><h2>搜尋「${esc(query)}」</h2><div class="sub">${hint}</div></div>
+    <button id="auto-ktv" class="pill bili" role="switch" aria-checked="${autoKtv}" title="只影響 B 站搜尋">自動加 KTV</button>
+    ${rows?.length?'<button id="pick-many" class="pill">'+(search.multi?'取消':'多選')+'</button>':''}
+    ${search.multi?'<button id="add-many" class="pill" '+(!count||search.sending?'disabled':'')+'>點播 '+count+' 首</button>':''}
+    <button id="local-results" class="pill bili">返回本機</button>
+    <div class="pager" id="pager"></div>
+    </div><div class="grid" id="grid"></div>`;
+  $("auto-ktv").onclick=()=>{
+    autoKtv=!autoKtv;
+    store.set("kara.bili.ktv",autoKtv?"1":"0");
+    void openBili();
+  };
+  if (rows?.length) $("pick-many").onclick=()=>{
+    if(search.sending)return;
+    search.multi=!search.multi;
+    search.selected.clear();
+    renderBili(c);
+  };
+  if(search.multi) $("add-many").onclick=()=>void queueSelection(search);
+  $("local-results").onclick=()=>go($<HTMLInputElement>("search").value?"search":"home",{keepSearch:true});
+  const grid=$("grid");
+  if (!rows?.length) {
+    const pending=!error && !rows;
+    grid.className="empty";
+    grid.innerHTML=pending ? '<b>正在搜尋 B 站…</b><span>可以繼續操作右側歌單</span>' :
+      `<b>${error?"暫時無法取得影片":"沒有符合的影片"}</b><span>${esc(error || "試試歌名加「伴奏」或「KTV」")}</span><button class="pill bili" id="retry-bili">重新搜尋</button>`;
+    if (!pending) $("retry-bili").onclick=openBili;
+    return;
+  }
+  const {cols,per}=fit(grid,190,16/9,84);
+  const pages=Math.ceil(rows.length/per);
+  pageIndex=Math.min(pageIndex,pages-1);
+  grid.style.gridTemplateColumns=`repeat(${cols},minmax(0,1fr))`;
+  grid.innerHTML=rows.slice(pageIndex*per,(pageIndex+1)*per).map(([id,title,cover,time,author])=>{
+    const rank=[...search.selected.keys()].indexOf(id)+1;
+    const done=search.multi ? rank>0 : queued("bili:"+id+":1");
+    const poster=cover ? `<img src="${esc(cover)}" alt="" referrerpolicy="no-referrer" />` : "";
+    return `<button class="card online-card" ${search.multi?'aria-pressed="'+done+'"':""} data-bv="${esc(id)}" title="${esc(title)}">
+      <span class="cover">${art({id,title})}${poster}
+        ${time?`<span class="online-time">${esc(time)}</span>`:""}
+      </span>
+      <span class="body"><span class="meta"><span class="t">${esc(title)}</span>
+      <span class="a">${esc(author||"哔哩哔哩")}</span></span>
+      <span class="add ${done?"done":""}">${search.multi ? rank || "＋" : done?ICON.check:ICON.plus}</span></span>
+    </button>`;
+  }).join("");
+  grid.querySelectorAll("img").forEach(img=>{
+    img.addEventListener("error",()=>img.remove());
+    if(img.complete&&!img.naturalWidth)img.remove();
+  });
+  renderPager(pages);
+}
+$("bili").onclick=openBili;
+$("bili").title="輸入歌名搜尋 B 站，也可貼上影片連結或 BV 號";
 let searchTimer = 0;
 $("search").addEventListener("input", () => {
   const v = $<HTMLInputElement>("search").value;
   $("search-clear").hidden = !v;
   clearTimeout(searchTimer);
-  searchTimer = window.setTimeout(() => (v ? go("search", { keepSearch: true }) : go("home")), 180);
+  searchTimer = window.setTimeout(() => (v ? go("search", { keepSearch: true }) : go("home")), 85);
 });
 $("search-clear").onclick = () => go("home");
 
@@ -323,9 +518,9 @@ function renderQueue(s: State) {
         <span class="n">${String(i + 1).padStart(2, "0")}</span>
         ${art(it.song)}
         <div class="meta"><div class="t">${esc(it.song?.title ?? "?")}</div>
-          <div class="s">${it.from === "phone" ? '<span class="phone">手機 · </span>' : ""}${esc(it.singer)}</div></div>
+          <div class="s">${esc(it.avatar)} ${esc(it.singer)} · 點歌</div></div>
         <div class="acts">
-          <button data-top="${it.qid}" title="置頂" ${i === 0 ? "hidden" : ""}>⤒</button>
+          <button data-top="${it.qid}" title="插隊到下一首" aria-label="插隊到下一首" ${i === 0 ? "hidden" : ""}>⤒</button>
           <button data-down="${it.qid}" title="往後" ${i === q.length - 1 ? "hidden" : ""}>↓</button>
           <button data-del="${it.qid}" title="刪除">✕</button>
         </div>
@@ -360,9 +555,12 @@ function renderState(s: State) {
   $("np-art").outerHTML = art(now?.song, "np-art").replace('class="art np-art"', 'class="art np-art" id="np-art"');
   $("np-title").textContent = now?.song?.title ?? "點一首，開始今天的演唱";
   $("np-sub").textContent = now?.song
-    ? s.loading ? "準備音訊中…" : now.song.live ? `臨時歌曲 · ${now.song.artist} · 按切歌結束` : `${now.song.artist || "未知歌手"} · 演唱：${now.singer}`
+    ? s.loading ? (now.song.id.startsWith("k") ? "準備影片與音軌中…" : "準備音訊中…") : now.song.live ? `臨時歌曲 · ${now.song.artist} · 按切歌結束` : `${now.song.artist || "未知歌手"} · ${now.avatar} ${now.singer} 點歌`
     : "你的私人 KTV";
   renderLive(s, prev);
+  $("vocal-controls").hidden = !s.dual;
+  $("btn-vocal").textContent = s.original ? "原唱" : "伴奏";
+  $("btn-vocal").setAttribute("aria-pressed", String(s.original));
   $("btn-toggle").innerHTML = s.playing ? ICON.pause : ICON.play;
   const g = $<HTMLInputElement>("gain");
   if (document.activeElement !== g) g.value = String(Math.round(s.gain * 100));
@@ -372,7 +570,7 @@ function renderState(s: State) {
   if (document.activeElement !== md && s.music_dir) md.value = s.music_dir;
   if (s.load_error && s.load_error !== prev?.load_error) toast(s.load_error);
   // Re-render pages whose content depends on the queue / library.
-  const changed = !prev || prev.library_size !== s.library_size || prev.music_dir !== s.music_dir || prev.favorites !== s.favorites ||
+  const changed = !prev || prev.art_revision !== s.art_revision || prev.library_size !== s.library_size || prev.music_dir !== s.music_dir || prev.favorites !== s.favorites ||
     prev.now?.qid !== s.now?.qid || prev.queue.length !== s.queue.length;
   // Theme changes alter paddings and borders, so card counts per page can change too.
   const jobsKey = (x: State | null) => x?.jobs.map((j) => `${j.id}:${j.status}:${Math.round(j.progress * 20)}`).join() ?? "";
@@ -493,6 +691,9 @@ $("btn-live-airplay").onclick = () => addLive("airplay");
 $("btn-live-device").onclick = () => addLive("device");
 $("btn-airplay-wait").onclick = () => addLive($("btn-airplay-wait").dataset.source === "bluetooth" ? "bluetooth" : "airplay");
 
+$("btn-vocal").onclick = () => {
+  if (state?.dual && state.now) send({ cmd: "vocal", qid: state.now.qid, original: !state.original });
+};
 $("btn-toggle").onclick = () => send({ cmd: "toggle" });
 $("btn-skip").onclick = () => send({ cmd: "skip" });
 $("btn-restart").onclick = () => send({ cmd: "restart" });
@@ -549,7 +750,7 @@ $("scrim").onclick = closeDrawers;
 document.querySelectorAll<HTMLElement>("[data-close]").forEach((b) => (b.onclick = closeDrawers));
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeDrawers();
-  if (e.key === " " && !(e.target instanceof HTMLInputElement)) { e.preventDefault(); send({ cmd: "toggle" }); }
+  if (e.key === " " && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLButtonElement)) { e.preventDefault(); send({ cmd: "toggle" }); }
 });
 
 // ---------- theme ----------
@@ -604,7 +805,7 @@ function renderApis() {
   $("api").innerHTML = apis.map((a) => `<button data-api="${a}" class="${a === api ? "on" : ""}">${API_NAME[a] ?? a}</button>`).join("");
   $("api-hint").textContent = api === "asio"
     ? "ASIO 直接走 Yamaha 驅動，延遲最低。緩衝大小在驅動自己的設定裡改（開啟後按「ASIO 設定」）。"
-    : api === "wasapi" ? "WASAPI 經過 Windows 混音器，延遲較高，只在 ASIO 不能用時當備援。" : "";
+    : api === "wasapi" ? "預設使用 Windows 喇叭播放。按「開啟裝置」會記住選擇，並嘗試連接同一裝置的麥克風。" : "";
   document.querySelectorAll<HTMLElement>("#buffer button").forEach((b) => (b.title = api === "asio" ? "ASIO 會用驅動設定的緩衝，這裡只是建議值" : ""));
 }
 $("api").addEventListener("click", (e) => {
@@ -612,18 +813,17 @@ $("api").addEventListener("click", (e) => {
   if (!b) return;
   api = b.dataset.api!;
   renderApis();
-  loadDevices();
+  loadDevices().catch(audioError);
 });
 
-async function loadDevices() {
-  if (!apis.length) {
-    const r = await invoke<{ apis: string[]; system: string }>("audio_apis");
-    apis = r.apis;
-    const saved = store.get("kara.api");
-    api = saved && apis.includes(saved) ? saved : apis[0] ?? "";
-    renderApis();
-  }
-  const list = await invoke<Device[]>("list_devices", { api });
+function audioError(e: unknown) {
+  $("audio-error").textContent = String(e);
+  $("audio-error").hidden = false;
+}
+
+async function loadDevices(target = api) {
+  const list = await invoke<Device[]>("list_devices", { api: target });
+  if (target !== api) return list;
   const sel = $<HTMLSelectElement>("device");
   const saved = store.get("kara.api") === api ? store.get("kara.device") : null;
   sel.innerHTML = list.length
@@ -632,8 +832,38 @@ async function loadDevices() {
   const yamaha = list.find((d) => /URX|UR22|Steinberg|Yamaha/i.test(d.name) && d.outputs >= 2);
   const pick = list.find((d) => d.name === saved) ?? yamaha ?? list.find((d) => d.default_out);
   if (pick) sel.value = String(pick.id);
-  // Open at launch when the last device is back, or the first time when the Yamaha driver is there.
-  return !!(saved ? list.find((d) => d.name === saved) : yamaha && !store.get("kara.device"));
+  return list;
+}
+
+async function initAudio() {
+  const controls = ["api", "device", "btn-open", "btn-close", "btn-refresh", "buffer"];
+  controls.forEach(id => $(id).inert = true);
+  try {
+    const r = await invoke<{ apis: string[]; system: string }>("audio_apis");
+    apis = r.apis;
+    const savedApi = store.get("kara.api");
+    if (state?.audio_open) {
+      api = savedApi && apis.includes(savedApi) ? savedApi : r.system;
+      renderApis();
+      await loadDevices();
+      return;
+    }
+    await startAudio(apis, r.system, savedApi, store.get("kara.device"), async target => {
+      api = target;
+      renderApis();
+      return loadDevices();
+    }, async (target, device, outputOnly) => {
+      $<HTMLSelectElement>("device").value = String(device.id);
+      document.dispatchEvent(new Event("kara-sync"));
+      await invoke("open_device", { api: target, deviceId: device.id, bufferFrames, outputOnly });
+      if (outputOnly && savedApi) toast("上次的裝置不可用，已切換到系統輸出");
+    });
+  } catch (e) {
+    audioError(e);
+    toast("未能開啟聲音，請檢查聲音設定");
+  } finally {
+    controls.forEach(id => $(id).inert = false);
+  }
 }
 
 async function openDevice() {
@@ -641,14 +871,13 @@ async function openDevice() {
   if (!sel.value) return;
   const name = sel.selectedOptions[0]?.dataset.name ?? "";
   try {
-    await invoke("open_device", { api, deviceId: +sel.value, bufferFrames });
+    await invoke("open_device", { api, deviceId: +sel.value, bufferFrames, outputOnly: false });
     store.set("kara.api", api);
     store.set("kara.device", name);
     store.set("kara.buffer", String(bufferFrames));
     $("audio-error").hidden = true;
   } catch (e) {
-    $("audio-error").textContent = String(e);
-    $("audio-error").hidden = false;
+    audioError(e);
   }
 }
 
@@ -656,7 +885,7 @@ $("btn-open").onclick = openDevice;
 $("btn-close").onclick = () => invoke("close_device");
 $("btn-asio-panel").onclick = () =>
   invoke("asio_panel").then(() => toast("改完緩衝後，按「開啟裝置」重新開啟才會生效"), (e) => toast(String(e)));
-$("btn-refresh").onclick = () => loadDevices();
+$("btn-refresh").onclick = () => loadDevices().catch(audioError);
 $("btn-latency").onclick = () => invoke("latency_test");
 $("btn-scan").onclick = async () => {
   try {
@@ -700,8 +929,7 @@ async function boot() {
   listen<{ status: Status }>("playback", (e) => renderStatus(e.payload.status));
   listen<TvStatus>("tv-status", (e) => renderTv(e.payload));
   renderState(await invoke<State>("get_state"));
+  void initAudio();
   renderTv(await invoke<TvStatus>("tv_status"));
-
-  if (await loadDevices()) openDevice();
 }
 boot();

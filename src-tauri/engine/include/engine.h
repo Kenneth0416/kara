@@ -21,7 +21,9 @@ struct EngineStatus;
 
 // Stereo interleaved float samples at the engine's sample rate.
 struct Track {
-  std::vector<float> data;
+  std::vector<float> data, alternate;
+  rust::Vec<float> primary48, alternate48;
+  float blend = 0.f;  // only touched by the render thread after publication
   int64_t frames = 0;
 };
 
@@ -37,7 +39,7 @@ class Engine {
   // Devices of one API ("" = the API of the main stream). Ids are only valid for that API.
   rust::Vec<DeviceInfo> list_devices(rust::Str api);
   // Returns an empty string on success, otherwise a readable error.
-  rust::String open(rust::Str api, uint32_t device_id, uint32_t sample_rate, uint32_t buffer_frames);
+  rust::String open(rust::Str api, uint32_t device_id, uint32_t sample_rate, uint32_t buffer_frames, bool output_only);
   void close();
   // Opens the ASIO driver's own settings window (buffer size lives there). Empty on success.
   rust::String control_panel();
@@ -45,6 +47,8 @@ class Engine {
   rust::String load_wav(rust::Str path);
   // Decoded audio from the Rust side (any format), interleaved, any channel count / rate.
   rust::String load_pcm(rust::Slice<const float> data, uint32_t channels, uint32_t rate);
+  rust::String load_dual(rust::Vec<float> first, rust::Vec<float> second, bool second_on);
+  void select_second(bool on) { second_.store(on, std::memory_order_relaxed); }
   void load_demo(uint32_t variant);
 
   void play();
@@ -92,10 +96,12 @@ class Engine {
   uint32_t in_channels_ = 0;
   bool open_ = false;
 
+  std::atomic<unsigned> track_readers_{0};
   std::mutex track_mutex_;              // guards owned_ (never touched by the callback)
   std::unique_ptr<Track> owned_;        // keeps the current track alive
   std::atomic<Track*> track_{nullptr};  // what the callback reads
 
+  std::atomic<bool> second_{false};
   std::atomic<bool> playing_{false};
   std::atomic<int64_t> pos_{0};
   std::atomic<float> gain_{0.8f};

@@ -1,0 +1,42 @@
+/* Shared menu mechanics, with distinct treatments for each room. */
+.kara-pick,.kara-menu {--frame:1px solid color-mix(in srgb,var(--text) 14%,transparent);--corner:12px;--panel:var(--surface);--highlight:var(--accent);--ink:var(--on-accent);--depth:0 14px 34px #0005;--key:var(--surface);--rim:var(--edge)}
+body .kara-pick,.drawer.drawer .row button.kara-pick {
+  display:flex;align-items:center;justify-content:space-between;gap:4px;min-width:0;flex:1;height:40px;
+  background:var(--key);color:var(--text);box-shadow:var(--rim);border:var(--frame);border-radius:var(--corner);
+  padding:0 11px;font-size:14px;font-weight:650;text-align:left;cursor:pointer;
+}
+.kara-pick span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kara-pick svg {width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;transition:transform .14s}
+.kara-pick[aria-expanded=true] svg {transform:rotate(180deg)}
+body .kara-pick:is(.chosen,[aria-expanded=true]) {background:var(--highlight);color:var(--ink);border-color:transparent}
+.kara-pick:disabled {opacity:.55;cursor:default}
+.kara-pick:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+body .kara-menu {display:grid;position:fixed;z-index:10000;grid-template-columns:minmax(0,1fr);gap:4px;overflow:auto;overscroll-behavior:contain;
+ background:var(--panel);border:var(--frame);border-radius:var(--corner);box-shadow:var(--depth);padding:7px;box-sizing:border-box;color:var(--text)}
+.kara-menu.two {grid-template-columns:repeat(2,minmax(0,1fr))}
+body .kara-menu button {display:flex;align-items:center;justify-content:space-between;min-height:42px;padding:8px 11px;
+ background:transparent;box-shadow:none;color:inherit;text-align:left;overflow-wrap:anywhere;
+ font:inherit;font-size:14px;font-weight:600;border:none;border-radius:clamp(0px,var(--corner),10px);cursor:pointer}
+.kara-menu button:hover,.kara-menu button:focus-visible {background:var(--surface2);outline:2px solid currentColor;outline-offset:-2px}
+body .kara-menu button[aria-selected=true] {background:var(--highlight);color:var(--ink)}
+.kara-menu button[aria-selected=true]::after {content:'✓';font-weight:900;padding-left:4px}
+[data-theme=lounge] :is(.kara-pick,.kara-menu) {--corner:14px;--panel:#202524;--frame:1px solid #ffffff1c}
+[data-theme=neon] :is(.kara-pick,.kara-menu) {--corner:9px;--frame:1px solid #765ca6;--panel:#100d21;--depth:0 0 18px #fc37a263,0 12px 24px #0008;--rim:inset 0 0 12px #823aff26;--highlight:#86fefa;--ink:#100d21}
+[data-theme=neon] .kara-menu button[aria-selected=true] {box-shadow:0 0 10px #52ecf588}
+[data-theme=bauhaus] :is(.kara-pick,.kara-menu) {--corner:0px;--frame:2px solid #151515;--depth:5px 5px #1549ad;--rim:none;--highlight:#163da4;--ink:white}
+[data-theme=bauhaus] .kara-menu button[aria-selected=true]::after {content:"●";color:#ffda42}
+[data-theme=brutal] :is(.kara-pick,.kara-menu) {--corner:5px;--frame:3px solid #111;--depth:6px 6px #111;--rim:3px 3px #111;--highlight:#efff61;--ink:#111}
+[data-theme=brutal] .kara-menu button {font-weight:900;border:2px solid #111}
+[data-theme=ink] :is(.kara-pick,.kara-menu) {--corner:2px;--panel:#faf7ed;--frame:1px solid #3c393466;--highlight:#993428;--ink:#fff;--depth:0 8px 18px #43321b38;font-family:var(--font-display)}
+[data-theme=ink] .kara-menu button {border-bottom:1px solid #46372022;letter-spacing:.09em}
+[data-theme=hifi] :is(.kara-pick,.kara-menu) {--corner:5px;--key:linear-gradient(#f1f1ea,#cac9c1);--frame:1px solid #797970;--rim:0 2px #77776f;--panel:#242822;--depth:0 3px #82837b,0 12px 25px #0006;--highlight:#ffac56;--ink:#191a16}
+[data-theme=hifi] .kara-menu {color:#ffcb91;border:4px ridge #bbbcb4}
+[data-theme=hifi] .kara-menu button:is(:hover,:focus-visible) {background:#443d35}
+[data-theme=citypop] :is(.kara-pick,.kara-menu) {--corner:16px;--frame:2px solid #1d2b55;--panel:linear-gradient(155deg,#fff5da,#ffcedf);--highlight:#1d2b55;--ink:white;--depth:4px 5px #1d2b55;--rim:0 2px #1d2b55}
+[data-theme=citypop] .kara-menu button {font-style:italic}
+[data-theme=riso] :is(.kara-pick,.kara-menu) {--corner:3px;--frame:2px solid #0078bf;--panel:#fffbed;--highlight:#005793;--ink:white;--depth:5px 5px #ff48b0;--rim:2px 2px #ff48b0}
+[data-theme=riso] .kara-menu button {border-bottom:2px dotted #0078bf}
+[data-theme=glass] :is(.kara-pick,.kara-menu) {--corner:20px;--frame:1px solid #ffffff45;--panel:#142331dc;--highlight:#fff;--ink:#172330;--depth:0 12px 40px #0006,inset 0 1px #ffffff40}
+[data-theme=glass] .kara-menu {backdrop-filter:blur(24px) saturate(150%)}
+#group-tools .kara-pick {font-size:13px;padding:0 7px}
+@media(max-width:370px){#group-tools .kara-pick {font-size:12px;padding:0 4px}}

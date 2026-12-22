@@ -2,7 +2,7 @@
 //! on the console, open http://<mac-ip>:<port>/?k=<room key>, and send the same
 //! commands the console uses over a WebSocket.
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -24,6 +24,7 @@ const PHONE_HTML: &str = include_str!("phone.html");
 
 #[derive(Clone)]
 struct Ctx {
+    app:Option<tauri::AppHandle>,
     core: Shared,
     key: Arc<str>,
     tx: broadcast::Sender<Arc<str>>,
@@ -44,6 +45,9 @@ pub struct PhoneInfo {
 
 #[derive(Deserialize)]
 struct KeyQ {
+    #[serde(default)]
+    filters:String,
+    qid: Option<u64>,
     k: Option<String>,
     #[serde(default)]
     q: String,
@@ -51,11 +55,13 @@ struct KeyQ {
     view: String,
     #[serde(default)]
     artist: String,
+    #[serde(default)]
+    offset: usize,
+    limit: Option<usize>,
 }
 
-pub fn lan_ip() -> IpAddr {
-    local_ip_address::local_ip().unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST))
-}
+mod lan;
+pub use lan::lan_ip;
 
 pub fn qr_svg(text: &str) -> String {
     use qrcode::render::svg;
@@ -78,7 +84,7 @@ pub fn random_key() -> String {
 }
 
 /// Binds the server (port 8765, or the next free one) and runs it on the given runtime.
-pub async fn start(core: Shared, tx: broadcast::Sender<Arc<str>>, key: String) -> PhoneInfo {
+pub async fn start(app:tauri::AppHandle,core: Shared, tx: broadcast::Sender<Arc<str>>, key: String) -> PhoneInfo {
     let mut listener = None;
     let mut last_err = String::new();
     for port in 8765..8775u16 {
@@ -96,9 +102,11 @@ pub async fn start(core: Shared, tx: broadcast::Sender<Arc<str>>, key: String) -
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
     let ip = lan_ip();
     let url = format!("http://{ip}:{port}/?k={key}");
-    let ctx = Ctx { core, key: key.clone().into(), tx };
+    let ctx = Ctx { app:Some(app),core, key: key.clone().into(), tx };
     let app = Router::new()
         .route("/", get(index))
+        .route("/type-v1/{name}", get(type_asset))
+        .route("/api/bili",get(bili))
         .route("/api/library", get(library))
         .route("/api/state", get(state))
         .route("/api/artists", get(artists))
@@ -250,29 +258,60 @@ fn authorized(ctx: &Ctx, k: &Option<String>) -> bool {
     k.as_deref() == Some(&*ctx.key)
 }
 
+// Only the bundled font files are public. Never resolve arbitrary request paths.
+async fn type_asset(State(ctx): State<Ctx>, Path(name): Path<String>) -> Response {
+    let mime = match name.as_str() {
+        "SansTC.woff2" | "SansSC.woff2" | "SerifTC.woff2" | "SerifSC.woff2" => "font/woff2",
+        "OFL.txt" => "text/plain; charset=utf-8",
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    let Some(app) = ctx.app else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(asset) = app.asset_resolver().get(format!("type-v1/{name}")) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if mime == "font/woff2" && !asset.bytes().starts_with(b"wOF2") {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "public, max-age=31536000, immutable")],
+        asset.bytes().to_vec()).into_response()
+}
+
 async fn index() -> Response {
     (
         [(header::CACHE_CONTROL, "no-store"), (header::CONTENT_TYPE, "text/html; charset=utf-8")],
-        Html(PHONE_HTML),
+        Html(PHONE_HTML
+            .replace("/*KARA_TYPE_CSS*/", include_str!("../../src/shared/typography.css"))
+            .replace("/*KARA_TYPE_JS*/", include_str!("../../src/shared/typography.js"))
+            .replace("/*KARA_PICKER*/",concat!(include_str!("../../src/shared/picker.css"),include_str!("../../src/shared/records.css")))
+            .replace("/*KARA_OPTIONS*/",include_str!("../../src/shared/picker.js"))),
     )
         .into_response()
+}
+
+async fn bili(State(ctx): State<Ctx>, Query(q):Query<KeyQ>)->Response {
+    if !authorized(&ctx,&q.k){return StatusCode::FORBIDDEN.into_response()}
+    let Some(app)=ctx.app else{return StatusCode::SERVICE_UNAVAILABLE.into_response()};
+    match crate::bili::results(&app,&q.q).await{
+        Ok(v)=>Json(serde_json::json!({"items":v.into_iter().map(|(id,title,..)|(id,title)).collect::<Vec<_>>()})).into_response(),
+        Err(e)=>Json(serde_json::json!({"error":e})).into_response()
+    }
 }
 
 async fn library(State(ctx): State<Ctx>, Query(q): Query<KeyQ>) -> Response {
     if !authorized(&ctx, &q.k) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let b = Browse { q: q.q, view: q.view, artist: q.artist };
-    let songs = ctx.core.lock().unwrap().browse(&b);
-    Json(songs).into_response()
+    let b = Browse { filters:q.filters,q: q.q, view: q.view, artist: q.artist };
+    let songs = ctx.core.lock().unwrap().page(&b, q.offset, q.limit.map_or(usize::MAX, |n| n.min(100)));
+    if q.limit.is_some() { Json(songs).into_response() } else { Json(songs.items).into_response() }
 }
 
 async fn artists(State(ctx): State<Ctx>, Query(q): Query<KeyQ>) -> Response {
     if !authorized(&ctx, &q.k) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let a = ctx.core.lock().unwrap().artists();
-    Json(a).into_response()
+    let a = ctx.core.lock().unwrap().artist_page(&q.filters,q.offset,q.limit.map_or(usize::MAX, |n| n.min(100)));
+    if q.limit.is_some() { Json(a).into_response() } else { Json(a.items).into_response() }
 }
 
 /// Cover art and music videos (with Range support so the TV can seek in videos).
@@ -287,18 +326,30 @@ async fn media(
     }
     let path = {
         let c = ctx.core.lock().unwrap();
-        c.song(&id).and_then(|s| match kind.as_str() {
-            "cover" => s.cover.clone(),
-            "video" => s.video.clone(),
+        match kind.as_str() {
+            "cover" => c.cover(&id),
+            "video" => c.song(&id).and_then(|s| c.tv_video(s, q.qid)),
             _ => None,
-        })
+        }
     };
     let Some(path) = path else { return StatusCode::NOT_FOUND.into_response() };
+    // HEAD distinguishes a temporary EOF from completion while the movie grows.
+    let progress = if kind == "video" && id.starts_with('k') {
+        Some(if path.with_file_name("done").exists() { "done" }
+            else if path.with_file_name("failed").exists() { "failed" }
+            else { "encoding" })
+    } else { None };
     match ServeFile::new(path).oneshot(req).await {
         Ok(r) => {
             let mut r = r.map(Body::new);
             r.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, header::HeaderValue::from_static("*"));
-            r.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("max-age=3600"));
+            if let Some(status) = progress {
+                r.headers_mut().insert("x-kara-video", header::HeaderValue::from_static(status));
+                r.headers_mut().insert(header::ACCESS_CONTROL_EXPOSE_HEADERS, header::HeaderValue::from_static("X-Kara-Video"));
+                r.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+            } else {
+                r.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static(if kind=="cover" && id.starts_with('k') {"max-age=60"} else {"max-age=3600"}));
+            }
             r
         }
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
@@ -344,7 +395,12 @@ async fn phone_session(ctx: Ctx, mut socket: WebSocket) {
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Text(t))) => {
                     let reply = match serde_json::from_str::<Cmd>(&t) {
-                        Ok(cmd) => ctx.core.lock().unwrap().apply(cmd, "phone").err(),
+                        Ok(mut cmd) => {
+                            let result=if let Cmd::AddBili{link,..}=&mut cmd{
+                                crate::bili::resolve(link.clone()).await.map(|s|*link=s)
+                            } else {Ok(())};
+                            result.and_then(|_|ctx.core.lock().unwrap().apply(cmd,"phone")).err()
+                        },
                         Err(e) => Some(format!("看不懂的指令：{e}")),
                     };
                     if let Some(err) = reply {
@@ -373,6 +429,51 @@ mod tests {
 
     fn q(name: &str, title: &str, artist: &str, stem: &str) -> UploadQ {
         UploadQ { k: None, name: name.into(), title: title.into(), artist: artist.into(), stem: stem.into() }
+    }
+
+    #[tokio::test]
+    #[ignore = "needs KARA_FIXTURE dual-track video and FFmpeg"]
+    async fn karaoke_queue_and_tv_range() {
+        use crate::core::Core;
+        let path = std::path::PathBuf::from(std::env::var_os("KARA_FIXTURE").unwrap());
+        let settings = tempfile::tempdir().unwrap();
+        let mut c = Core::new(Some(settings.path().to_owned()));
+        c.set_music_dir(Some(path.parent().unwrap().to_owned())).unwrap();
+        let id = c.library.iter().find(|s| s.audio.as_ref() == Some(&path)).unwrap().id.clone();
+        c.apply(Cmd::Add {song_id:id.clone(),singer:"A".into(), guest: Default::default(),front:false}, "phone").unwrap();
+        let pending = c.take_pending().unwrap();
+        let pcm = crate::media::decode(&pending.path, &|| false);
+        c.finish_load(pending.qid, pcm);
+        assert!(c.playing && c.state_json()["dual"] == true);
+        let (tx, _) = broadcast::channel(4);
+        let ctx = Ctx {app:None,core:Arc::new(Mutex::new(c)), key:"test".into(), tx};
+        let req = Request::builder().header(header::RANGE,"bytes=0-31").body(Body::empty()).unwrap();
+        let q = KeyQ{filters:String::new(),qid:Some(pending.qid),k:Some("test".into()), q:String::new(),view:String::new(),artist:String::new(),limit:None,offset:0};
+        let response = media(State(ctx.clone()),Path((id.clone(),"video".into())),Query(q),req).await;
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(response.headers()[header::CONTENT_TYPE],"video/mp4");
+        let bytes = axum::body::to_bytes(response.into_body(),32).await.unwrap();
+        assert_eq!(&bytes[4..8],b"ftyp");
+        {
+            let mut c = ctx.core.lock().unwrap();
+            let qid=pending.qid;
+            c.apply(Cmd::Seek{seconds:30.0},"console").unwrap();
+            c.apply(Cmd::Vocal{qid,original:true},"phone").unwrap();
+            assert!(c.tick().position >= 30.0);
+            let stamp=c.song(&id).unwrap().added;
+            assert!(c.accept_voice(&id,stamp,true));
+            crate::voice::store(Some(settings.path()),&id,stamp,true);
+            c.apply(Cmd::Skip,"phone").unwrap();
+            assert!(c.tv_video(c.song(&id).unwrap(), Some(qid)).is_none());
+        }
+        let mut c = Core::new(Some(settings.path().to_owned()));
+        c.set_music_dir(Some(path.parent().unwrap().to_owned())).unwrap();
+        c.apply(Cmd::Add{song_id:id,singer:"A".into(), guest: Default::default(),front:false},"console").unwrap();
+        let pending = c.take_pending().unwrap();
+        c.finish_load(pending.qid,Ok(crate::media::Pcm{
+            data:vec![0.5;9600],alternate:vec![-0.5;9600],channels:2,rate:48000,video:None
+        }));
+        assert!(c.engine.pin_mut().render_offline(128)[100]>0.1);
     }
 
     #[test]

@@ -1,9 +1,7 @@
 //! Shared app state: library, queue, now playing, playback clock, favourites.
 //! The console (Tauri) and phones (LAN server) both go through `Core::apply`.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -16,11 +14,33 @@ use crate::separate::{Job, JobStatus};
 
 pub type Shared = Arc<Mutex<Core>>;
 
+/// Public label for distinguishing guests with the same nickname, never a credential.
+#[derive(Deserialize, Debug, Clone, Default)]
+#[serde(default)]
+pub struct Guest {
+    id: String,
+    avatar: String,
+}
+
+impl Guest {
+    fn normalized(mut self, from: &str) -> Self {
+        const AVATARS: [&str; 12] = ["🐼","🐱","🦊","🐯","🐰","🐶","🐧","🐨","🐳","🦁","🐸","🐻"];
+        if self.id.len() != 16 || !self.id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            self.id = String::new();
+        }
+        if !AVATARS.contains(&self.avatar.as_str()) {
+            self.avatar = if from == "phone" { "🐼" } else { "🎤" }.into();
+        }
+        self
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct QueueItem {
     pub qid: u64,
     pub song_id: String,
     pub singer: String,
+    guest: Guest,
     pub from: String,
     /// Display title for a live item (empty = use what the source reports).
     pub title: String,
@@ -76,10 +96,19 @@ pub struct AirplayInfo {
 #[derive(Deserialize, Debug, Clone)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Cmd {
+    AddBiliBatch {
+        items: Vec<(String, String)>,
+        #[serde(default)] singer: String,
+        #[serde(default)] guest: Guest,
+    },
+    AddBili { link:String, #[serde(default)] title:String, #[serde(default)] singer:String,
+        #[serde(default)] guest:Guest, #[serde(default)] front:bool },
     Add {
         song_id: String,
         #[serde(default)]
         singer: String,
+        #[serde(default)]
+        guest: Guest,
         #[serde(default)]
         front: bool,
     },
@@ -89,6 +118,8 @@ pub enum Cmd {
     Skip,
     Toggle,
     Restart,
+    // Commands carry a queue id so a late tap cannot change the next song.
+    Vocal { qid: u64, original: bool },
     Gain { value: f32 },
     Seek { seconds: f64 },
     Favorite { song_id: String },
@@ -101,6 +132,8 @@ pub enum Cmd {
         title: String,
         #[serde(default)]
         singer: String,
+        #[serde(default)]
+        guest: Guest,
         #[serde(default)]
         front: bool,
     },
@@ -131,6 +164,8 @@ pub const THEMES: &[&str] = &["lounge", "neon", "bauhaus", "brutal", "ink", "hif
 #[derive(Deserialize, Default, Debug)]
 pub struct Browse {
     #[serde(default)]
+    pub filters:String,
+    #[serde(default)]
     pub q: String,
     /// all | fav | recent | new | artist
     #[serde(default)]
@@ -141,6 +176,10 @@ pub struct Browse {
 
 #[derive(Serialize, Deserialize, Default)]
 struct UserData {
+    #[serde(default)]
+    reversed_tracks: Vec<String>,
+    #[serde(default)]
+    online: std::collections::HashMap<String,String>,
     favorites: Vec<String>,
     recent: Vec<String>,
     music_dir: Option<PathBuf>,
@@ -161,21 +200,22 @@ struct UserData {
 
 /// A song whose audio still has to be decoded off the lock.
 pub struct PendingLoad {
+    pub stamp: u64,
     pub qid: u64,
     pub path: PathBuf,
-    /// Shared load counter; when it no longer equals `qid` the decode is stale.
-    pub current: Arc<AtomicU64>,
 }
 
-impl PendingLoad {
-    pub fn is_stale(&self) -> bool {
-        self.current.load(Ordering::Relaxed) != self.qid
-    }
+pub struct Prepared {
+    dir: Option<PathBuf>,
+    lib: Vec<Song>,
+    index: crate::catalog::Index,
+    result: Result<usize, String>,
 }
 
 pub struct Core {
     pub engine: cxx::UniquePtr<ffi::Engine>,
     pub library: Vec<Song>,
+    index: crate::catalog::Index,
     pub music_dir: Option<PathBuf>,
     pub queue: Vec<QueueItem>,
     pub now: Option<QueueItem>,
@@ -185,14 +225,19 @@ pub struct Core {
     pub loading: bool,
     pub load_error: String,
     pub gain: f32,
+    reversed_tracks: Vec<String>,
+    pub voice_cache: crate::voice::Cache,
+    playing_stamp: Option<u64>,
+    dual: bool,
+    original: bool,
+    video_temp: Option<crate::ktv::Video>,
+    preload_video: Option<(u64, PathBuf)>,
     pub phones: usize,
     favorites: Vec<String>,
     recent: Vec<String>,
     pub theme: String,
     data_file: Option<PathBuf>,
     pending: Option<PendingLoad>,
-    /// qid of the song whose audio is wanted right now (0 = none); decoders poll it.
-    loading_qid: Arc<AtomicU64>,
     /// Live source currently routed into the engine ("airplay" / "device").
     pub live_source: Option<&'static str>,
     pub airplay: AirplayInfo,
@@ -210,14 +255,40 @@ pub struct Core {
     /// Start vocal-removal jobs even while a song plays (default off: they wait).
     pub sep_while_singing: bool,
     // Software clock, used when no audio device is open so the TV and phones still work.
+    online: std::collections::HashMap<String,String>,
+    stream: Option<Stream>,
     vbase: f64,
     vstart: Option<Instant>,
 }
 
+struct Stream {
+    pos:f64, duration:f64, seq:u64, target:f64, last:Instant,
+}
 impl Core {
+    pub fn streaming(&self)->bool {self.stream.is_some()}
+    pub fn bili_report(&mut self,qid:u64,seq:u64,pos:f64,duration:f64,event:&str) {
+        if self.now.as_ref().map(|q|q.qid)!=Some(qid){return}
+        let Some(b)=self.stream.as_mut() else{return};
+        if b.seq!=seq || !pos.is_finite() || !duration.is_finite(){return}
+        if event=="error" || (event=="ended" && self.playing) {
+            self.advance();
+            if event=="error"{self.load_error="B 站影片無法播放，已跳過。請確認網路或影片權限".into();}
+            return
+        }
+        if event=="progress" {
+            b.pos=pos.max(0.);
+            b.duration=duration.max(0.);
+            b.last=Instant::now();
+        }
+    }
+    fn online_song(&self,id:&str)->Option<SongPub>{
+        self.online.get(id).map(|t|crate::bili::song(id,t,self.favorites.iter().any(|x|x==id)))
+    }
+
     pub fn new(data_dir: Option<PathBuf>) -> Self {
         let mut engine = ffi::new_engine();
         engine.pin_mut().set_music_gain(0.8);
+        let voice_cache = crate::voice::load(data_dir.as_deref());
         let data_file = data_dir.map(|d| {
             let _ = std::fs::create_dir_all(&d);
             d.join("kara-user.json")
@@ -230,6 +301,7 @@ impl Core {
         let mut c = Core {
             engine,
             library: Vec::new(),
+            index: Default::default(),
             music_dir: None,
             queue: Vec::new(),
             now: None,
@@ -239,13 +311,20 @@ impl Core {
             loading: false,
             load_error: String::new(),
             gain: 0.8,
+            reversed_tracks: user.reversed_tracks,
+            voice_cache,
+            playing_stamp: None,
+            dual: false,
+            original: false,
+            video_temp: None,
+            preload_video: None,
             phones: 0,
+            online:user.online,stream:None,
             favorites: user.favorites,
             recent: user.recent,
             theme: if THEMES.contains(&user.theme.as_str()) { user.theme } else { THEMES[0].to_string() },
             data_file,
             pending: None,
-            loading_qid: Arc::new(AtomicU64::new(0)),
             live_source: None,
             airplay: AirplayInfo { enabled: user.airplay, name: crate::airplay::NAME.into(), ..Default::default() },
             bluetooth: BluetoothInfo {
@@ -279,6 +358,8 @@ impl Core {
     fn save_user(&self) {
         let Some(f) = &self.data_file else { return };
         let u = UserData {
+            reversed_tracks: self.reversed_tracks.clone(),
+            online:self.online.iter().filter(|(id,_)|self.recent.contains(id)||self.favorites.contains(id)).map(|(k,v)|(k.clone(),v.clone())).collect(),
             favorites: self.favorites.clone(),
             recent: self.recent.clone(),
             music_dir: self.music_dir.clone(),
@@ -297,6 +378,10 @@ impl Core {
     // ---------- library ----------
 
     pub fn set_music_dir(&mut self, dir: Option<PathBuf>) -> Result<usize, String> {
+        self.install_library(Self::prepare_library(dir))
+    }
+
+    pub fn prepare_library(dir: Option<PathBuf>) -> Prepared {
         let mut lib = library::demo_songs();
         let mut result = Ok(0);
         if let Some(d) = &dir {
@@ -308,6 +393,18 @@ impl Core {
                 result = Err(format!("找不到資料夾：{}", d.display()));
             }
         }
+        let mut index = crate::catalog::Index::new(&lib);
+        if let Some(d)=dir.as_deref(){index.load_groups(&lib,d);}
+        if let Some(art)=dir.as_deref().and_then(crate::artwork::Artwork::read) {
+            art.attach(&mut index.artists);
+            index.art=art;
+        }
+        Prepared { dir, lib, index, result }
+    }
+
+    pub fn install_library(&mut self, ready: Prepared) -> Result<usize, String> {
+        let Prepared { dir, lib, index, result } = ready;
+        self.index = index;
         self.library = lib;
         self.music_dir = dir;
         self.save_user();
@@ -316,50 +413,113 @@ impl Core {
     }
 
     pub fn song(&self, id: &str) -> Option<&Song> {
-        self.library.iter().find(|s| s.id == id)
+        self.index.ids.get(id).and_then(|&i| self.library.get(i)).or_else(|| self.library.iter().skip(self.index.keys.len()).find(|s| s.id == id))
+    }
+
+    pub fn set_preload_video(&mut self, target: Option<(u64, &std::path::Path)>) {
+        if self.preload_video.as_ref().map(|(q,p)| (*q,p.as_path())) != target {
+            self.preload_video = target.map(|(q,p)| (q,p.to_owned()));
+            self.touch();
+        }
+    }
+
+    fn preload_qid(&self) -> Option<u64> {
+        let qid = self.preload_video.as_ref()?.0;
+        (self.queue.first()?.qid == qid).then_some(qid)
+    }
+
+    pub fn tv_video(&self, s: &Song, qid: Option<u64>) -> Option<PathBuf> {
+        // Validate occurrence as well as song, even between a queue edit and the next poll.
+        let qid = qid?;
+        if self.now.as_ref().is_some_and(|n| n.qid == qid && n.song_id == s.id) {
+            if !s.id.starts_with('k') { return s.video.clone(); }
+            if let Some(movie) = &self.video_temp { return Some(movie.path().join("tv.mp4")); }
+            // Promotion before the ticker has handed the PCM to the engine.
+            if !self.loading { return None; }
+        } else if !self.queue.first().is_some_and(|n| n.qid == qid && n.song_id == s.id) {
+            return None;
+        }
+        let (ready, dir) = self.preload_video.as_ref()?;
+        (*ready == qid).then(|| dir.join("tv.mp4"))
+    }
+
+    fn reverse_order(&self) -> bool {
+        self.now.as_ref().is_some_and(|n| self.reversed_tracks.contains(&n.song_id) ||
+            self.voice_cache.get(&n.song_id).is_some_and(|&(stamp,swap)|
+                swap && self.playing_stamp == Some(stamp)))
+    }
+
+    pub fn needs_voice(&self, id: &str, stamp: u64) -> bool {
+        id.starts_with('k') && !self.reversed_tracks.iter().any(|s| s == id)
+            && !self.voice_cache.get(id).is_some_and(|entry| entry.0 == stamp)
+    }
+
+    pub fn accept_voice(&mut self,id:&str,stamp:u64,swap:bool) -> bool {
+        if self.reversed_tracks.iter().any(|s|s==id) || !self.song(id).is_some_and(|song|song.added==stamp) {
+            return false;
+        }
+        self.voice_cache.insert(id.to_owned(),(stamp,swap));
+        if self.dual && self.playing_stamp == Some(stamp) && self.now.as_ref().is_some_and(|n| n.song_id==id) {
+            self.engine.pin_mut().select_second(self.original==swap);
+            self.touch();
+        }
+        true
     }
 
     pub fn public(&self, s: &Song) -> SongPub {
-        s.public(self.favorites.iter().any(|f| f == &s.id))
-    }
-
-    pub fn browse(&self, b: &Browse) -> Vec<SongPub> {
-        let q = b.q.trim().to_lowercase();
-        let matches = |s: &&Song| {
-            q.is_empty() || s.title.to_lowercase().contains(&q) || s.artist.to_lowercase().contains(&q)
-        };
-        let list: Vec<&Song> = match b.view.as_str() {
-            "fav" => self.favorites.iter().filter_map(|id| self.song(id)).collect(),
-            "recent" => self.recent.iter().filter_map(|id| self.song(id)).collect(),
-            "new" => {
-                let mut v: Vec<&Song> = self.library.iter().filter(|s| s.demo.is_none()).collect();
-                v.sort_by(|a, b| b.added.cmp(&a.added));
-                v
-            }
-            "artist" => self.library.iter().filter(|s| s.artist == b.artist).collect(),
-            _ => self.library.iter().collect(),
-        };
-        list.into_iter().filter(matches).map(|s| self.public(s)).collect()
-    }
-
-    pub fn artists(&self) -> Vec<Value> {
-        let mut m: BTreeMap<&str, (usize, Option<&str>)> = BTreeMap::new();
-        for s in &self.library {
-            if s.artist.is_empty() {
-                continue;
-            }
-            let e = m.entry(&s.artist).or_insert((0, None));
-            e.0 += 1;
-            if e.1.is_none() && s.cover.is_some() {
-                e.1 = Some(&s.id);
-            }
+        let mut row=s.public(self.favorites.iter().any(|f| f == &s.id));
+        row.cover=self.index.art.song(s).is_some();
+        if let Some(&i)=self.index.ids.get(&s.id) {
+            row.artist_names=self.index.credits[i].clone();
+            let g=&self.index.groups[i];
+            row.rank=g.label.clone();
+            row.rank_info=g.info.clone();
         }
-        let mut v: Vec<_> = m.into_iter().collect();
-        v.sort_by(|a, b| b.1 .0.cmp(&a.1 .0).then(a.0.cmp(b.0)));
-        v.into_iter()
-            .map(|(name, (count, cover))| json!({"name": name, "count": count, "cover": cover}))
-            .collect()
+        row
     }
+
+    pub fn cover(&self,id:&str)->Option<PathBuf>{
+        self.index.art.portrait(id).or_else(||self.index.art.song(self.song(id)?).cloned())
+    }
+
+    pub fn replace_art(&mut self,art:crate::artwork::Artwork)->crate::artwork::Artwork{
+        art.attach(&mut self.index.artists);
+        self.index.art_revision=self.version;
+        self.touch();
+        std::mem::replace(&mut self.index.art,art)
+    }
+
+    #[cfg(test)]
+    pub fn browse(&self, b: &Browse) -> Vec<SongPub> {
+        self.page(b, 0, usize::MAX).items
+    }
+
+    pub fn page(&self, b: &Browse, offset: usize, limit: usize) -> crate::catalog::Page<SongPub> {
+        let query = crate::catalog::normalize(b.q.trim());
+        let order: &[usize] = match b.view.as_str() {
+            "fav" | "recent" => {
+                let ids = if b.view == "fav" { &self.favorites } else { &self.recent };
+                let rows:Vec<_>=ids.iter().filter_map(|id|self.online_song(id).or_else(||self.song(id).map(|s|self.public(s))))
+                    .filter(|s| query.is_empty() || crate::catalog::normalize(&format!("{} {}",s.title,s.artist)).contains(&query)).collect();
+                return crate::catalog::page(&rows,offset,limit,Clone::clone)
+            }
+            "new" => &self.index.newest,
+            "artist" => self.index.by_artist.get(&b.artist).map(Vec::as_slice).unwrap_or_default(),
+            _ => &self.index.all,
+        };
+        let mut filtered = Vec::new();
+        let matches = if query.is_empty() && b.filters.is_empty() { order } else {
+            filtered.extend(order.iter().copied().filter(|&i| self.index.keys[i].contains(&query) && self.index.groups[i].matches(&b.filters)));
+            &filtered
+        };
+        crate::catalog::page(matches, offset, limit, |&i| self.public(&self.library[i]))
+    }
+
+    pub fn artist_page(&self,filters:&str,offset:usize,limit:usize)->crate::catalog::Page<Value>{
+        self.index.artist_page(filters,offset,limit)
+    }
+
+    pub fn artists(&self) -> &[Value] { &self.index.artists }
 
     pub fn lyrics(&self, id: &str) -> String {
         self.song(id).map(|s| s.lyrics_lrc()).unwrap_or_default()
@@ -369,14 +529,36 @@ impl Core {
 
     pub fn apply(&mut self, cmd: Cmd, from: &str) -> Result<(), String> {
         match cmd {
-            Cmd::Add { song_id, singer, front } => {
-                if self.song(&song_id).is_none() {
+            Cmd::AddBiliBatch {items, singer, guest} => {
+                // Validate the entire selection before touching the shared queue.
+                if !(1..=16).contains(&items.len()) || items.iter().any(|(bv,_)| !crate::bili::valid(bv)) {
+                    return Err("請選擇搜尋結果中的有效影片".into());
+                }
+                let mut seen=std::collections::HashSet::new();
+                for (link,title) in items {
+                    if seen.insert(link.clone()) {
+                        self.apply(Cmd::AddBili {
+                            link, title, singer:singer.clone(), guest:guest.clone(), front:false,
+                        }, from)?;
+                    }
+                }
+                return Ok(());
+            }
+            Cmd::AddBili {link,title,singer,guest,front}=>{
+                let (bv,p)=crate::bili::parse(&link)?;
+                let id=format!("bili:{bv}:{p}");
+                let mut title:String=title.trim().chars().filter(|c|!c.is_control()).take(100).collect();
+                if title.is_empty(){title=self.online.get(&id).cloned().unwrap_or_else(||if p==1{bv}else{format!("{bv} · P{p}")});}
+                self.online.insert(id.clone(),title.clone());
+                self.enqueue(id,title,&singer,guest,from,front);
+            }
+            Cmd::Add { song_id, singer, guest, front } => {
+                if self.song(&song_id).is_none() && !self.online.contains_key(&song_id) {
                     return Err("找不到這首歌".into());
                 }
-                let singer = singer.trim().chars().take(16).collect::<String>();
-                self.enqueue(song_id, String::new(), &singer, from, front);
+                self.enqueue(song_id, String::new(), &singer, guest, from, front);
             }
-            Cmd::AddLive { source, title, singer, front } => {
+            Cmd::AddLive { source, title, singer, guest, front } => {
                 let id = match source.as_str() {
                     "airplay" => {
                         if !self.airplay.enabled {
@@ -399,7 +581,7 @@ impl Core {
                     _ => return Err("沒有這種外部音源".into()),
                 };
                 let title = title.trim().chars().take(40).collect::<String>();
-                self.enqueue(id.to_string(), title, &singer, from, front);
+                self.enqueue(id.to_string(), title, &singer, guest, from, front);
             }
             Cmd::Separate { song_id } => self.queue_separation(&song_id)?,
             Cmd::Airplay { on } => {
@@ -483,6 +665,13 @@ impl Core {
                     self.set_playing(true);
                 }
             }
+            Cmd::Vocal { qid, original } => {
+                if self.dual && self.now.as_ref().is_some_and(|n| n.qid == qid) {
+                    self.original = original;
+                    let second = original == self.reverse_order();
+                    self.engine.pin_mut().select_second(second);
+                }
+            }
             Cmd::Gain { value } => {
                 self.gain = value.clamp(0.0, 1.0);
                 self.engine.pin_mut().set_music_gain(self.gain);
@@ -493,7 +682,7 @@ impl Core {
                 }
             }
             Cmd::Favorite { song_id } => {
-                if self.song(&song_id).is_none() {
+                if self.song(&song_id).is_none() && !self.online.contains_key(&song_id) {
                     return Err("找不到這首歌".into());
                 }
                 if let Some(i) = self.favorites.iter().position(|f| f == &song_id) {
@@ -515,12 +704,14 @@ impl Core {
         Ok(())
     }
 
-    fn enqueue(&mut self, song_id: String, title: String, singer: &str, from: &str, front: bool) {
-        let singer = singer.trim().chars().take(16).collect::<String>();
+    fn enqueue(&mut self, song_id: String, title: String, singer: &str, guest: Guest, from: &str, front: bool) {
+        let singer: String = singer.trim().chars().filter(|c| !c.is_control()).take(16).collect();
+        let fallback = if from == "console" { "點歌台" } else { "來賓" };
         let item = QueueItem {
             qid: self.next_qid,
             song_id,
-            singer: if singer.is_empty() { "無名歌手".into() } else { singer },
+            singer: if singer.is_empty() { fallback.into() } else { singer },
+            guest: guest.normalized(from),
             from: from.to_string(),
             title,
         };
@@ -611,7 +802,7 @@ impl Core {
             self.refresh_cable();
             // Nothing going on: a phone that connects just plays, like AirPlay.
             if self.now.is_none() && self.queue.is_empty() {
-                self.enqueue(LIVE_BLUETOOTH.into(), String::new(), "藍牙", "bluetooth", false);
+                self.enqueue(LIVE_BLUETOOTH.into(), String::new(), "藍牙", Guest::default(), "bluetooth", false);
             }
         }
         if was.is_some() && connected.is_none() {
@@ -638,7 +829,7 @@ impl Core {
         }
         // Nothing going on: a phone that starts AirPlay just plays.
         if self.now.is_none() && self.queue.is_empty() && self.airplay.enabled {
-            self.enqueue(LIVE_AIRPLAY.into(), String::new(), "AirPlay", "airplay", false);
+            self.enqueue(LIVE_AIRPLAY.into(), String::new(), "AirPlay", Guest::default(), "airplay", false);
             self.touch();
         }
     }
@@ -680,6 +871,9 @@ impl Core {
         let song = self.song(song_id).ok_or("找不到這首歌")?;
         if song.demo.is_some() || song.audio.is_none() {
             return Err("示範歌曲不用去人聲".into());
+        }
+        if song.id.starts_with('k') {
+            return Err("KTV 影片可在播放時切換內嵌音軌".into());
         }
         if song.instrumental {
             return Err("這首已經是伴奏了".into());
@@ -764,9 +958,13 @@ impl Core {
     /// Start the next queued song, or stop if the queue is empty.
     pub fn advance(&mut self) {
         self.set_playing(false);
+        self.stream=None;
         self.stop_live();
         self.pending = None;
-        self.loading_qid.store(0, Ordering::Relaxed);
+        self.playing_stamp = None;
+        self.dual = false;
+        self.original = false;
+        self.video_temp = None;
         self.loading = false;
         self.load_error.clear();
         self.vbase = 0.0;
@@ -777,6 +975,7 @@ impl Core {
         }
         let item = self.queue.remove(0);
         let song = self.song(&item.song_id).cloned();
+        self.playing_stamp = song.as_ref().map(|s| s.added);
         let qid = item.qid;
         let live = match item.song_id.as_str() {
             LIVE_AIRPLAY => Some("airplay"),
@@ -784,7 +983,19 @@ impl Core {
             LIVE_BLUETOOTH => Some("bluetooth"),
             _ => None,
         };
+        let online=self.online.contains_key(&item.song_id);
         self.now = Some(item);
+        if online {
+            let id=self.now.as_ref().unwrap().song_id.clone();
+            self.recent.retain(|v|v!=&id);
+            self.recent.insert(0,id);
+            self.recent.truncate(50);
+            self.save_user();
+            self.stream=Some(Stream{pos:0.,duration:0.,target:0.,seq:0,last:Instant::now()});
+            self.playing=true;
+            self.touch();
+            return
+        }
         if let Some(src) = live {
             self.start_live(src);
             self.seek(0.0);
@@ -804,8 +1015,7 @@ impl Core {
             } else if let Some(p) = song.audio {
                 // Decoding can take a second: done on another thread, see `finish_load`.
                 self.loading = true;
-                self.loading_qid.store(qid, Ordering::Relaxed);
-                self.pending = Some(PendingLoad { qid, path: p, current: self.loading_qid.clone() });
+                self.pending = Some(PendingLoad { qid, path: p, stamp: song.added });
             }
         }
         self.touch();
@@ -820,10 +1030,16 @@ impl Core {
             return; // skipped meanwhile
         }
         self.loading = false;
-        self.loading_qid.store(0, Ordering::Relaxed);
         match pcm {
             Ok(p) => {
-                let err = self.engine.pin_mut().load_pcm(&p.data, p.channels, p.rate);
+                self.video_temp = p.video;
+                self.dual = !p.alternate.is_empty();
+                let err = if self.dual {
+                    let second = !self.reverse_order();
+                    self.engine.pin_mut().load_dual(p.data, p.alternate, second)
+                } else {
+                    self.engine.pin_mut().load_pcm(&p.data, p.channels, p.rate)
+                };
                 if err.is_empty() {
                     self.seek(0.0);
                     self.set_playing(true);
@@ -844,6 +1060,11 @@ impl Core {
     }
 
     fn set_playing(&mut self, on: bool) {
+        if let Some(b)=self.stream.as_mut(){
+            self.playing=on;
+            b.last=Instant::now();
+            return
+        }
         if on == self.playing {
             return;
         }
@@ -859,6 +1080,13 @@ impl Core {
     }
 
     fn seek(&mut self, seconds: f64) {
+        if let Some(b)=self.stream.as_mut(){
+            b.seq+=1;
+            b.target=seconds.clamp(0.,b.duration);
+            b.pos=b.target;
+            b.last=Instant::now();
+            return
+        }
         self.engine.pin_mut().seek(seconds);
         self.vbase = seconds.max(0.0);
         if self.vstart.is_some() {
@@ -880,6 +1108,17 @@ impl Core {
             self.airplay.waiting = waiting;
             self.touch();
         }
+        if let Some(b)=&self.stream {
+            if self.playing && b.last.elapsed()>Duration::from_secs(30) {
+                self.advance();
+                self.load_error="B 站播放逾時，請確認電視畫面已開啟及網路連線".into();
+                return self.tick()
+            }
+            st.position=b.pos;
+            st.duration=b.duration;
+            st.playing=self.playing;
+            return st
+        }
         if self.loading || self.now.is_none() {
             st.position = 0.0;
             st.duration = 0.0;
@@ -893,12 +1132,20 @@ impl Core {
         st.playing = self.playing;
         if self.playing && !self.loading && self.now.is_some() && st.duration > 0.0 && st.position >= st.duration - 0.02 {
             self.advance();
+            // Do not publish the outgoing timeline against the new queue id.
+            st = self.engine.status();
+            st.position = 0.0;
+            st.playing = self.playing;
+            if self.loading || self.now.is_none() || self.live_source.is_some() || self.stream.is_some() {
+                st.duration = 0.0;
+            }
         }
         st
     }
 
     /// Called after an audio device was opened: keep the song where the software clock was.
     pub fn resync_engine(&mut self) {
+        if self.stream.is_some(){return}
         let p = self.vpos();
         self.engine.pin_mut().seek(p);
         if self.playing {
@@ -919,7 +1166,10 @@ impl Core {
 
     pub fn state_json(&self) -> Value {
         let item = |q: &QueueItem| {
-            let song = if is_live(&q.song_id) {
+            let song = if let Some(mut s)=self.online_song(&q.song_id) {
+                if !q.title.is_empty(){s.title=q.title.clone();}
+                Some(s)
+            } else if is_live(&q.song_id) {
                 Some(self.live_public(q))
             } else {
                 self.song(&q.song_id).map(|s| self.public(s))
@@ -927,6 +1177,8 @@ impl Core {
             json!({
                 "qid": q.qid,
                 "singer": q.singer,
+                "avatar": q.guest.avatar,
+                "guest_id": q.guest.id,
                 "from": q.from,
                 "song": song,
             })
@@ -935,7 +1187,12 @@ impl Core {
         json!({
             "type": "state",
             "version": self.version,
+            "stream": self.stream.as_ref().map(|b|json!({"seq":b.seq,"target":b.target,"pos":b.pos})),
+            "preload_qid": self.preload_qid(),
             "now": self.now.as_ref().map(item),
+            "dual": self.dual,
+            "original": self.original,
+            "reversed": self.dual && self.reverse_order(),
             "video_gap": now_song.map(|s| s.video_gap).unwrap_or(0.0),
             "queue": self.queue.iter().map(item).collect::<Vec<_>>(),
             "playing": self.playing,
@@ -944,6 +1201,7 @@ impl Core {
             "gain": self.gain,
             "phones": self.phones,
             "library_size": self.library.len(),
+            "art_revision": self.index.art_revision,
             "favorites": self.favorites.len(),
             "music_dir": self.music_dir.as_ref().map(|d| d.display().to_string()),
             "audio_open": self.engine.status().open,
@@ -982,9 +1240,11 @@ impl Core {
             ("外部音源".into(), "藍牙／線路輸入".into())
         };
         SongPub {
+            rank:String::new(),rank_info:String::new(),language: "",
             id: q.song_id.clone(),
             title,
             artist,
+            artist_names:Vec::new(),
             demo: false,
             lyrics: false,
             format: "live",
@@ -1014,20 +1274,246 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires local KARA_TEST_MUSIC_DIR"]
+    fn verify_local_duets() {
+        let mut c=core();
+        let count=c.set_music_dir(Some(std::env::var_os("KARA_TEST_MUSIC_DIR").unwrap().into())).unwrap();
+        let mut multi=0;
+        for (i,names) in c.index.credits.iter().enumerate() {
+            if names.len()<2 {continue}
+            multi+=1;
+            for name in names {
+                assert_eq!(c.index.by_artist[name].iter().filter(|&&j| j==i).count(),1);
+            }
+        }
+        println!("local={count} collaborations={multi} artist_cards={}",c.index.artists.len());
+        for (title,a,b) in [("心雨","毛宁","杨钰莹"),("广岛之恋","莫文蔚","张洪量"),("现代爱情故事","张智霖","许秋怡"),("铁血丹心","甄妮","罗文")] {
+            let find=|name:&str|c.page(&Browse{view:"artist".into(),artist:name.into(),q:title.into(),..Default::default()},0,100);
+            let left=find(a);
+            let right=find(b);
+            let common=left.items.iter().find(|x|right.items.iter().any(|y|y.id==x.id)).unwrap();
+            println!("{title} {a} {b} shared={}",common.id);
+        }
+    }
+
+    #[test]
+    fn duets_belong_to_each_artist_once() {
+        let d=tempfile::tempdir().unwrap();
+        for name in ["毛宁_杨钰莹-心雨-国语.mkv","毛宁-涛声依旧-国语.mkv","毛宁&杨钰莹^毛宁-测试-粤语.mkv","Dear Jane 陈奕迅-合作-粤语.mkv","陈奕迅+TWINS-歌曲-粤语.mkv","Twins-独唱-粤语.mkv"] {
+            std::fs::write(d.path().join(name),b"test").unwrap();
+        }
+        let mut c=core();
+        c.set_music_dir(Some(d.path().to_owned())).unwrap();
+        let tracks=|name:&str| c.page(&Browse{view:"artist".into(),artist:name.into(),..Default::default()},0,30);
+        assert_eq!(tracks("毛宁").total,3);
+        assert_eq!(tracks("杨钰莹").total,2);
+        assert_eq!(tracks("毛宁、杨钰莹").total,0);
+        assert_eq!(tracks("Dear Jane").total,1);
+        assert_eq!(tracks("陈奕迅").total,2);
+        assert_eq!(tracks("Twins").total,2);
+        let song=tracks("杨钰莹").items.into_iter().find(|s|s.title=="心雨").unwrap();
+        assert_eq!(song.artist,"毛宁、杨钰莹");
+        assert_eq!(song.artist_names,["毛宁","杨钰莹"]);
+        assert!(tracks("毛宁").items.iter().any(|s|s.id==song.id));
+        assert_eq!(c.page(&Browse{q:"心雨".into(),..Default::default()},0,30).total,1);
+        assert_eq!(c.artist_page("zh",0,30).total,2);
+    }
+
+    #[test]
+    fn ranked_filters_agree_between_artists_and_songs() {
+        let mut c=core();
+        let d=tempfile::tempdir().unwrap();
+        let mut meta=serde_json::Map::new();
+        for (a,t,pos,era) in [("歌手甲","A",8,"1990"),("歌手甲","B",2,"1990"),("歌手乙","C",1,"2000"),("歌手丙","D",3,"1990")] {
+            let name=format!("{a}-{t}-粤语.mkv");
+            std::fs::write(d.path().join(&name),b"test").unwrap();
+            meta.insert(name,json!({"tier":0,"pos":pos,"tags":["yue",era,"female","rock"],"label":format!("#{pos}"),"info":"fixture"}));
+        }
+        std::fs::write(d.path().join("Kara-groups.json"),serde_json::to_vec(&meta).unwrap()).unwrap();
+        c.set_music_dir(Some(d.path().to_owned())).unwrap();
+        let mut filter=Browse {filters:"yue|1990|female|rock".into(),..Default::default()};
+        let result=c.page(&filter,0,2);
+        assert_eq!(result.total,3);
+        assert_eq!(result.items[0].rank,"#2");
+        assert_eq!(c.page(&filter,2,2).items[0].title,"A");
+        let page=c.artist_page(&filter.filters,0,10);
+        assert_eq!(page.total,2);
+        assert_eq!(page.items[0]["name"],"歌手甲");
+        assert_eq!(page.items[0]["count"],2);
+        filter.view="artist".into();filter.artist="歌手甲".into();
+        assert_eq!(c.page(&filter,0,25).items[0].title,"B");
+        filter.filters="zh".into();
+        assert_eq!(c.page(&filter,0,25).total,0);
+    }
+
+    #[test]
+    fn online_batch_preserves_order_guest_and_current_song() {
+        let mut c=core();
+        let batch=|items: Vec<&str>| serde_json::from_value::<Cmd>(json!({
+            "cmd":"add_bili_batch","items":items.iter().map(|id|[id,id]).collect::<Vec<_>>(),
+            "singer":"小晴","guest":{"avatar":"🐳","id":"aaaabbbbccccdddd"}
+        })).unwrap();
+        let a="BV1DM4y1e7SW";
+        let b="BV1zZ4y1P78r";
+        let d="BV1B7411m7LV";
+        assert!(c.apply(batch(vec![a,"invalid"]),"phone").is_err());
+        assert!(c.now.is_none() && c.queue.is_empty());
+        c.apply(batch(vec![a,b]),"phone").unwrap();
+        c.apply(batch(vec![d,a,d]),"phone").unwrap();
+        assert_eq!(c.now.as_ref().unwrap().song_id,format!("bili:{a}:1"));
+        let ids:Vec<_>=c.queue.iter().map(|q|q.song_id.clone()).collect();
+        assert_eq!(ids,[b,d,a].map(|id|format!("bili:{id}:1")));
+        assert!(c.queue.iter().all(|q|q.singer=="小晴" && q.guest.avatar=="🐳"));
+    }
+
+    #[test]
+    fn online_mixed_queue_and_clock() {
+        let mut c=core();
+        let add=|id:&str|serde_json::from_value::<Cmd>(json!({"cmd":"add_bili","link":id,"title":"測試","singer":"客人","guest":{"avatar":"🐳"}})).unwrap();
+        c.apply(add("https://www.bilibili.com/video/BV1B7411m7LV?p=2"),"phone").unwrap();
+        c.apply(add("BV1B7411m7LV"),"console").unwrap();
+        c.apply(serde_json::from_value(json!({"cmd":"add","song_id":"demo-0"})).unwrap(),"phone").unwrap();
+        let id=c.now.as_ref().unwrap().qid;
+        assert_eq!(c.state_json()["now"]["song"]["id"],"bili:BV1B7411m7LV:2");
+        assert_eq!(c.state_json()["now"]["singer"],"客人");
+        assert!(c.take_pending().is_none() && c.playing && !c.dual);
+        c.bili_report(id,0,12.,125.,"progress");
+        assert_eq!(c.tick().position,12.);
+        c.apply(Cmd::Toggle,"phone").unwrap();
+        assert!(!c.tick().playing);
+        c.apply(Cmd::Seek{seconds:70.},"phone").unwrap();
+        c.bili_report(id,0,125.,125.,"ended");
+        assert_eq!(c.tick().position,70.);
+        c.apply(Cmd::Restart,"console").unwrap();
+        assert_eq!(c.tick().position,0.);
+        c.apply(Cmd::Favorite{song_id:"bili:BV1B7411m7LV:2".into()},"phone").unwrap();
+        assert!(c.browse(&Browse{view:"fav".into(),..Default::default()})[0].fav);
+        c.bili_report(id,2,125.,125.,"ended");
+        c.bili_report(id,2,125.,125.,"ended");
+        assert_eq!(c.now.as_ref().unwrap().song_id,"bili:BV1B7411m7LV:1");
+        c.apply(Cmd::Skip,"console").unwrap();
+        assert!(c.stream.is_none() && c.playing && c.now.as_ref().unwrap().song_id=="demo-0");
+        for bad in ["https://example.org/video/BV1B7411m7LV","BV1B7411m7LV!","file:///test","https://www.bilibili.com/video/BV1B7411m7LV?p=0"] {
+            assert!(c.apply(add(bad),"phone").is_err());
+        }
+    }
+
+    #[test]
+    fn paging_and_folder_corrections() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = core();
+        let file = "周杰伦-歌名-国语.mkv";
+        std::fs::write(dir.path().join(file), b"fixture").unwrap();
+        std::fs::write(dir.path().join("Kara-titles.tsv"), format!("{file}\t稻香\n")).unwrap();
+        c.set_music_dir(Some(dir.path().into())).unwrap();
+        let b = Browse { q: "稻香".into(), ..Default::default() };
+        let r = c.page(&b, 0, 1);
+        assert_eq!(r.total, 1);
+        assert_eq!(r.items[0].title, "稻香");
+        assert!(c.page(&b, 1, 1).items.is_empty());
+        #[cfg(windows)]
+        assert_eq!(c.page(&Browse{ q:"周杰倫".into(), ..Default::default() },0,1).total,1);
+    }
+
+    #[test]
+    #[ignore = "KARA_NAMES: one filename per line"]
+    fn catalog_timing() {
+        let mut c = core();
+        let data = std::fs::read_to_string(std::env::var_os("KARA_NAMES").unwrap()).unwrap();
+        let mut song = c.library[0].clone();
+        song.demo = None;
+        c.library = data.lines().enumerate().map(|(i,name)| {
+            song.id = format!("k{i}");
+            song.audio = Some(name.into());
+            (song.artist,song.title) = crate::ktv::tags(name);
+            song.clone()
+        }).collect();
+        let t=Instant::now();
+        c.index = crate::catalog::Index::new(&c.library);
+        println!("{} songs indexed in {:?}", c.library.len(),t.elapsed());
+        let t=Instant::now();
+        for n in 0..100 {
+            let q = ["粵語","周杰倫","愛","國語"][n%4].to_owned();
+            let page = c.page(&Browse{q,..Default::default()},0,48);
+            assert!(page.total > 0 && page.items.len() <= 48);
+        }
+        println!("100 searches with page projection {:?}",t.elapsed());
+    }
+
+    #[test]
+    fn dual_switch_respects_queue_id_and_keeps_clock() {
+        let mut c = core();
+        c.apply(Cmd::Add { song_id:"demo-0".into(), singer:"A".into(), guest: Default::default(), front:false }, "console").unwrap();
+        let qid=c.now.as_ref().unwrap().qid;
+        c.set_playing(false);
+        c.finish_load(qid, Ok(crate::media::Pcm {
+            data:vec![0.5;96000], alternate:vec![-0.5;96000], channels:2, rate:48000, video:None
+        }));
+        assert!(c.dual && !c.original);
+        assert!(c.engine.pin_mut().render_offline(512)[100] < -0.2);
+        c.apply(Cmd::Vocal {qid:qid+1,original:true}, "phone").unwrap();
+        assert!(!c.original);
+        c.apply(Cmd::Vocal {qid,original:true}, "phone").unwrap();
+        let a=c.engine.pin_mut().render_offline(1024);
+        assert!(a[0]<0.0 && a[2000]>0.2);
+        assert!((c.engine.status().position - 1536.0/48000.0).abs()<0.001);
+        assert!(c.accept_voice("demo-0",c.song("demo-0").unwrap().added,true));
+        assert!(c.engine.pin_mut().render_offline(1024)[2000] < -0.2);
+        c.apply(Cmd::Skip,"console").unwrap();
+        assert!(!c.dual);
+    }
+
+    #[test]
+    fn guests_append_unless_explicitly_inserted() {
+        let mut c = core();
+        let add = |v| serde_json::from_value::<Cmd>(v).unwrap();
+        c.apply(add(json!({"cmd":"add","song_id":"demo-0"})), "console").unwrap();
+        c.apply(add(json!({"cmd":"add","song_id":"demo-1","singer":"同名",
+            "guest":{"avatar":"🐱","id":"0123456789abcdef"}})), "phone").unwrap();
+        c.apply(add(json!({"cmd":"add","song_id":"demo-0","singer":"同名",
+            "guest":{"avatar":"<bad>","id":"bad"}})), "phone").unwrap();
+        c.apply(add(json!({"cmd":"add","song_id":"demo-0","front":true})), "phone").unwrap();
+        let state = c.state_json();
+        assert_eq!(state["now"]["singer"], "點歌台");
+        let q = &state["queue"];
+        assert_eq!(q[0]["singer"], "來賓");
+        assert_eq!(q[1]["guest_id"], "0123456789abcdef");
+        assert_eq!(q[1]["avatar"], "🐱");
+        assert_eq!(q[2]["guest_id"], "");
+        assert_eq!(q[2]["avatar"], "🐼");
+    }
+
+    #[test]
+    fn natural_end_resets_clock_before_broadcast() {
+        let mut c = core();
+        for id in ["demo-0","demo-1"] {
+            c.apply(Cmd::Add { song_id:id.into(), singer:String::new(), guest:Default::default(), front:false }, "console").unwrap();
+        }
+        c.seek(1000.0);
+        let start = c.tick();
+        assert_eq!(c.now.as_ref().unwrap().song_id,"demo-1");
+        assert_eq!(start.position,0.0);
+        assert!(start.playing);
+        c.seek(1000.0);
+        let end = c.tick();
+        assert!(!end.playing && end.duration == 0.0 && end.position == 0.0);
+    }
+
+    #[test]
     fn queue_flow() {
         let mut c = core();
-        c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "A".into(), front: false }, "console").unwrap();
+        c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "A".into(), guest: Default::default(), front: false }, "console").unwrap();
         assert_eq!(c.now.as_ref().unwrap().singer, "A");
         assert!(c.playing);
-        c.apply(Cmd::Add { song_id: "demo-1".into(), singer: "B".into(), front: false }, "phone").unwrap();
-        c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "C".into(), front: true }, "phone").unwrap();
+        c.apply(Cmd::Add { song_id: "demo-1".into(), singer: "B".into(), guest: Default::default(), front: false }, "phone").unwrap();
+        c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "C".into(), guest: Default::default(), front: true }, "phone").unwrap();
         assert_eq!(c.queue[0].singer, "C");
         let q = c.queue[1].qid;
         c.apply(Cmd::Move { qid: q, delta: -1 }, "phone").unwrap();
         assert_eq!(c.queue[0].singer, "B");
         c.apply(Cmd::Skip, "phone").unwrap();
         assert_eq!(c.now.as_ref().unwrap().singer, "B");
-        assert!(c.apply(Cmd::Add { song_id: "nope".into(), singer: "".into(), front: false }, "x").is_err());
+        assert!(c.apply(Cmd::Add { song_id: "nope".into(), singer: "".into(), guest: Default::default(), front: false }, "x").is_err());
         let st = c.tick();
         assert!((st.duration - 34.0).abs() < 0.01);
         c.apply(Cmd::Clear, "console").unwrap();
@@ -1051,12 +1537,11 @@ mod tests {
             pitch: false,
             added: 0,
         });
-        c.apply(Cmd::Add { song_id: "bad".into(), singer: "".into(), front: false }, "c").unwrap();
-        c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "".into(), front: false }, "c").unwrap();
+        c.apply(Cmd::Add { song_id: "bad".into(), singer: "".into(), guest: Default::default(), front: false }, "c").unwrap();
+        c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "".into(), guest: Default::default(), front: false }, "c").unwrap();
         let p = c.take_pending().unwrap();
-        assert!(!p.is_stale());
         let qid = p.qid;
-        let r = crate::media::decode(&p.path, &|| p.is_stale());
+        let r = crate::media::decode(&p.path, &|| false);
         c.finish_load(qid, r);
         assert!(!c.load_error.is_empty());
         assert_eq!(c.now.as_ref().unwrap().song_id, "demo-0");
@@ -1069,10 +1554,11 @@ mod tests {
             id: "f".into(), title: "f".into(), artist: String::new(), audio: Some("/x.mp3".into()), demo: None,
             lyrics: library::Lyrics::None, cover: None, video: None, video_gap: 0.0, instrumental: false, pitch: false, added: 0,
         });
-        c.apply(Cmd::Add { song_id: "f".into(), singer: "".into(), front: false }, "c").unwrap();
+        c.apply(Cmd::Add { song_id: "f".into(), singer: "".into(), guest: Default::default(), front: false }, "c").unwrap();
         let p = c.take_pending().unwrap();
         c.apply(Cmd::Skip, "c").unwrap();
-        assert!(p.is_stale());
+        c.finish_load(p.qid, Err("late error".into()));
+        assert!(c.now.is_none() && !c.loading && c.load_error.is_empty());
     }
 
     fn sine(frames: usize, rate: f32) -> Vec<f32> {
@@ -1126,10 +1612,10 @@ mod tests {
         assert_eq!(c.live_source, None);
         assert!(c.now.is_none());
         // Connects while a song plays: waits, can be queued, and leaves with the phone.
-        c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "A".into(), front: false }, "c").unwrap();
+        c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "A".into(), guest: Default::default(), front: false }, "c").unwrap();
         c.bt_update(vec!["P".into()], Some("P".into()), String::new());
         assert!(c.bluetooth.waiting);
-        c.apply(Cmd::AddLive { source: "bluetooth".into(), title: "".into(), singer: "B".into(), front: true }, "phone").unwrap();
+        c.apply(Cmd::AddLive { source: "bluetooth".into(), title: "".into(), singer: "B".into(), guest: Default::default(), front: true }, "phone").unwrap();
         c.bt_update(vec!["P".into()], Some("P".into()), String::new());
         assert!(!c.bluetooth.waiting);
         c.bt_update(vec!["P".into()], None, String::new());
@@ -1144,7 +1630,7 @@ mod tests {
         assert_eq!(c.bluetooth_request, Some(crate::bluetooth::BtRequest::Disconnect));
         // Turned off: queuing a Bluetooth song is refused.
         c.apply(Cmd::Bluetooth { on: false }, "c").unwrap();
-        assert!(c.apply(Cmd::AddLive { source: "bluetooth".into(), title: "".into(), singer: "".into(), front: false }, "c").is_err());
+        assert!(c.apply(Cmd::AddLive { source: "bluetooth".into(), title: "".into(), singer: "".into(), guest: Default::default(), front: false }, "c").is_err());
     }
 
     #[test]
@@ -1154,7 +1640,7 @@ mod tests {
             id: 7, song_id: "s".into(), title: "T".into(), audio: PathBuf::from("/x.mp3"),
             status: JobStatus::Queued, progress: 0.0, error: String::new(),
         });
-        c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "A".into(), front: false }, "c").unwrap();
+        c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "A".into(), guest: Default::default(), front: false }, "c").unwrap();
         assert!(c.singing());
         assert!(c.take_job().is_none());
         assert_eq!(c.state_json()["sep_waiting"], true);
@@ -1173,14 +1659,14 @@ mod tests {
     fn airplay_waits_while_a_song_plays() {
         let mut c = core();
         c.airplay.enabled = true;
-        c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "A".into(), front: false }, "c").unwrap();
+        c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "A".into(), guest: Default::default(), front: false }, "c").unwrap();
         c.airplay_audio(&sine(352, 44100.0), 44100);
         c.tick();
         assert!(c.airplay.waiting);
         assert_eq!(c.now.as_ref().unwrap().song_id, "demo-0");
         assert_eq!(c.state_json()["airplay"]["waiting"], true);
         // Queue it in front, skip: the temporary song plays and the demo stops.
-        c.apply(Cmd::AddLive { source: "airplay".into(), title: "".into(), singer: "B".into(), front: true }, "phone").unwrap();
+        c.apply(Cmd::AddLive { source: "airplay".into(), title: "".into(), singer: "B".into(), guest: Default::default(), front: true }, "phone").unwrap();
         c.apply(Cmd::Skip, "phone").unwrap();
         assert_eq!(c.live_source, Some("airplay"));
         c.tick();
@@ -1188,8 +1674,8 @@ mod tests {
         c.apply(Cmd::Skip, "phone").unwrap();
         assert_eq!(c.live_source, None);
         // Queued behind a song, then the phone stops: the waiting item goes away.
-        c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "A".into(), front: false }, "c").unwrap();
-        c.apply(Cmd::AddLive { source: "airplay".into(), title: "".into(), singer: "B".into(), front: false }, "phone").unwrap();
+        c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "A".into(), guest: Default::default(), front: false }, "c").unwrap();
+        c.apply(Cmd::AddLive { source: "airplay".into(), title: "".into(), singer: "B".into(), guest: Default::default(), front: false }, "phone").unwrap();
         assert_eq!(c.queue.len(), 1);
         c.airplay_ended();
         assert!(c.queue.is_empty());
@@ -1199,12 +1685,12 @@ mod tests {
     #[test]
     fn live_needs_a_source() {
         let mut c = core();
-        assert!(c.apply(Cmd::AddLive { source: "airplay".into(), title: "".into(), singer: "".into(), front: false }, "p").is_err());
-        assert!(c.apply(Cmd::AddLive { source: "device".into(), title: "".into(), singer: "".into(), front: false }, "p").is_err());
-        assert!(c.apply(Cmd::AddLive { source: "x".into(), title: "".into(), singer: "".into(), front: false }, "p").is_err());
+        assert!(c.apply(Cmd::AddLive { source: "airplay".into(), title: "".into(), singer: "".into(), guest: Default::default(), front: false }, "p").is_err());
+        assert!(c.apply(Cmd::AddLive { source: "device".into(), title: "".into(), singer: "".into(), guest: Default::default(), front: false }, "p").is_err());
+        assert!(c.apply(Cmd::AddLive { source: "x".into(), title: "".into(), singer: "".into(), guest: Default::default(), front: false }, "p").is_err());
         // A device that is not there: the item still plays (silent) and says why.
         c.apply(Cmd::LiveDevice { name: "不存在的裝置".into(), channel: 0 }, "console").unwrap();
-        c.apply(Cmd::AddLive { source: "device".into(), title: "手機藍牙".into(), singer: "".into(), front: false }, "p").unwrap();
+        c.apply(Cmd::AddLive { source: "device".into(), title: "手機藍牙".into(), singer: "".into(), guest: Default::default(), front: false }, "p").unwrap();
         assert_eq!(c.live_source, Some("device"));
         assert!(c.load_error.contains("不存在的裝置"), "{}", c.load_error);
         assert_eq!(c.state_json()["now"]["song"]["title"], "手機藍牙");
@@ -1215,7 +1701,7 @@ mod tests {
         let mut c = core();
         c.airplay.enabled = true;
         c.apply(Cmd::Airplay { on: true }, "console").unwrap();
-        c.apply(Cmd::AddLive { source: "airplay".into(), title: "".into(), singer: "".into(), front: false }, "p").unwrap();
+        c.apply(Cmd::AddLive { source: "airplay".into(), title: "".into(), singer: "".into(), guest: Default::default(), front: false }, "p").unwrap();
         // Sender clock 0.3 % fast: 442.3 frames per 10 ms instead of 441.
         let chunk = sine(442, 44100.0);
         for i in 0..1000 {
@@ -1263,7 +1749,7 @@ mod tests {
         assert_eq!(c.browse(&Browse { view: "fav".into(), ..Default::default() }).len(), 1);
         c.apply(Cmd::Favorite { song_id: "demo-1".into() }, "phone").unwrap();
         assert!(c.browse(&Browse { view: "fav".into(), ..Default::default() }).is_empty());
-        c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "".into(), front: false }, "c").unwrap();
+        c.apply(Cmd::Add { song_id: "demo-0".into(), singer: "".into(), guest: Default::default(), front: false }, "c").unwrap();
         let r = c.browse(&Browse { view: "recent".into(), ..Default::default() });
         assert_eq!(r[0].id, "demo-0");
         assert_eq!(c.artists()[0]["name"], "Kara 示範");

@@ -55,7 +55,34 @@ input:focus { border-color:var(--accent); }
 .tabs button.on { background:var(--accent); color:var(--on-accent); }
 main { flex:1; overflow-y:auto; -webkit-overflow-scrolling:touch; padding:0 16px calc(24px + env(safe-area-inset-bottom)); }
 .row { display:flex; gap:8px; margin-bottom:10px; }
-.row .name { max-width:36%; }
+#bili, #bili-add {flex:none;margin:0;padding:8px 14px;color:var(--accent);background:var(--surface);border-radius:12px;}
+#online-tools, #online-tools label { display:flex; align-items:center; gap:6px; font-size:14px; }
+#online-tools label { margin-right:auto; }
+#online-tools input { width:18px; height:18px; accent-color:var(--accent); }
+#online-tools button { background:var(--surface2); color:var(--text); padding:8px 11px; border-radius:12px; }
+#online-tools #bili-submit, #bili-results button.picked { background:var(--accent); color:var(--on-accent); }
+#bili-query { font-size:12px; margin-top:6px; color:var(--muted); overflow-wrap:anywhere; }
+#bili-results {margin:8px 0 12px;max-height:40vh;overflow:auto;}
+#bili-results button[data-video] {color:inherit;}
+#bili-link {flex:1;min-width:0;}
+#profile { display:flex; align-items:center; gap:5px; min-width:0; max-width:42%; padding:8px 10px; background:var(--surface); border-radius:99px; font-size:13px; }
+#nickname { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+#edit { margin:auto; padding:20px; border:none; border-radius:var(--radius); background:var(--bg); color:var(--text); width:min(92vw,360px); }
+#edit::backdrop { background:#0009; }
+#edit form { display:grid; gap:12px; }
+#name { font-size:16px; }
+#faces { display:grid; grid-template-columns:repeat(6,1fr); gap:4px; }
+#faces button { font-size:23px; background:var(--surface); border-radius:12px; height:44px; }
+#faces [aria-pressed=true] { outline:2px solid var(--accent); }
+#edit .row { margin:0; }
+#edit .row button { flex:1; }
+.acts .insert { font-size:12px; border-radius:10px; }
+@media(max-width:410px) { .brand span { display:none; } }
+#group-tools {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:0 0 10px;}
+#group-tools select,#filter-reset {border:1px solid transparent;color:var(--text);background:var(--surface);font-size:13px;padding:6px 3px;min-width:0;border-radius:9px;height:36px;}
+#group-tools select:has(option:checked:not([value=""])) {color:var(--accent);border-color:var(--accent);}
+#group-tools option {background:Canvas;color:CanvasText;}
+.s.chart-source {color:var(--accent);font-size:11px;}
 .chips { display:flex; gap:6px; margin-bottom:12px; overflow-x:auto; }
 .chips button { padding:7px 13px; border-radius:99px; background:var(--surface); box-shadow:var(--edge); font-size:13px; font-weight:600; color:var(--text2); white-space:nowrap; }
 .chips button.on { background:var(--chip-on); color:var(--chip-on-ink); }
@@ -245,22 +272,36 @@ li .art { width:58px; height:50px; }
   --font-display:"Manrope","Noto Sans TC","PingFang TC",sans-serif; --font-body:"Manrope","Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif; --display-weight:800; }
 :root[data-theme="glass"] body { background:radial-gradient(60% 40% at 15% 10%,var(--amb-a,#d0612e) 0,transparent 70%),radial-gradient(55% 40% at 90% 30%,var(--amb-b,#1f7a80) 0,transparent 70%),radial-gradient(70% 40% at 50% 100%,var(--amb-c,#5a2a55) 0,transparent 70%),#10161a; background-attachment:fixed; }
 </style>
+<style>/*KARA_PICKER*/</style>
+<style>/*KARA_TYPE_CSS*/</style>
 </head>
 <body>
-<div id="blocked" class="blocked" hidden><b>請重新掃描 QR Code</b>這個連結少了房間代碼，請用手機相機掃描 Mac 點歌台上的 QR Code。</div>
+<div id="blocked" class="blocked" hidden><b>請重新掃描 QR Code</b>這個連結少了房間代碼，請用手機相機掃描 電視或點歌台上的 QR Code。</div>
 <div id="app" hidden style="display:contents">
   <header class="top">
     <div class="brand"><svg viewBox="0 0 24 24"><path d="M3 10v4M7 6v12M11 3v18M15 7v10M19 10v4"/></svg><b>Kara</b><span>手機點歌</span></div>
     <div class="conn"><span class="dot" id="dot"></span><span id="conn">連線中…</span></div>
+    <button id="profile" aria-label="編輯暱稱和頭像"><span id="face"></span><span id="nickname"></span>✎</button>
   </header>
+  <dialog id="edit" aria-labelledby="profile-title">
+    <form method="dialog" id="profile-form">
+      <h3 id="profile-title">我的點歌資料</h3>
+      <label for="name">暱稱</label>
+      <input id="name" maxlength="16" autocomplete="nickname" />
+      <div id="faces" role="group" aria-label="選擇頭像"></div>
+      <p class="small">留空會用預設暱稱。修改後，從下一次點歌開始使用。</p>
+      <div class="row"><button type="button" id="cancel" class="btn soft">取消</button><button class="btn">儲存</button></div>
+    </form>
+  </dialog>
   <section class="now" id="now">
     <div class="art" id="now-art"></div>
     <span class="tag" id="now-tag">尚未開唱</span>
     <div class="now-title" id="now-title">點一首，開始今天的演唱</div>
     <div class="now-sub" id="now-sub">在下面選歌，按 ＋ 加入已點</div>
-    <div class="seek"><span id="t-pos">0:00</span><div class="bar"><i id="bar"></i></div><span id="t-dur">0:00</span></div>
+    <div class="seek"><span id="t-pos">0:00</span><div class="bar" id="seek"><i id="bar"></i></div><span id="t-dur">0:00</span></div>
     <div class="ctrls">
       <div class="side">
+        <button hidden id="vocal" style="color:inherit;border:1px solid currentColor;border-radius:20px;padding:7px 10px;background:transparent;font-size:13px" aria-label="原唱模式">伴奏</button>
         <button class="round" id="restart" aria-label="重唱"><svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 1 0 2-5"/><path d="M5 3v4h4"/></svg></button>
       </div>
       <button class="play" id="toggle" aria-label="播放／暫停"></button>
@@ -280,7 +321,18 @@ li .art { width:58px; height:50px; }
     <div id="pane-songs">
       <div class="row">
         <input id="q" placeholder="搜歌名或歌手" autocomplete="off" type="search" />
-        <input id="name" class="name" placeholder="你的名字" maxlength="16" />
+        <button class="back" id="bili">B 站</button>
+      </div>
+      <div class="panel" id="online" hidden>
+        <div id="online-tools">
+          <label><input id="bili-ktv" type="checkbox">自動加 KTV</label>
+          <button id="bili-multi" hidden>多選</button>
+          <button id="bili-submit" hidden>點播</button>
+        </div>
+        <div id="bili-query"></div>
+        <div id="bili-results"></div>
+        <div class="row"><input id="bili-link" placeholder="貼上 B 站分享連結或 BV 號" /><button class="back" id="bili-add">點歌</button></div>
+        <a id="bili-site" target="_blank" rel="noreferrer" style="color:var(--accent)">在 B 站開啟搜尋</a>
       </div>
       <div class="chips" id="chips">
         <button data-view="all" class="on">全部</button>
@@ -289,6 +341,12 @@ li .art { width:58px; height:50px; }
         <button data-view="fav">收藏</button>
         <button data-view="new">新加入</button>
       </div>
+<div id="group-tools"><select id="filter-lang" aria-label="全部語言"><option value="">全部語言</option><option value="zh">國語</option><option value="yue">粵語</option></select>
+<select id="filter-kind" aria-label="歌手分組"><option value="">歌手分組</option><option value="male">男歌手</option><option value="female">女歌手</option><option value="band">樂團組合</option><option value="duet">合作歌手</option><option value="other">未分類</option></select>
+<select id="filter-style" aria-label="全部風格"><option value="">全部風格</option><option value="love">情歌選唱</option><option value="duo">合唱對唱</option><option value="rock">搖滾選唱</option><option value="rnb">R&B 選唱</option><option value="dance">舞曲選唱</option><option value="folk">民謠選唱</option><option value="chinese">中國風</option><option value="rap">說唱</option><option value="film">影視歌曲</option><option value="live">現場版</option><option value="pop">其他流行</option></select>
+<select id="filter-era" aria-label="全部年代"><option value="">全部年代</option><option value="pre80">1980 前</option><option value="1980">80 年代</option><option value="1990">90 年代</option><option value="2000">00 年代</option><option value="2010">10 年代</option><option value="2020">20 年代</option><option value="undated">年代待考</option></select>
+<select id="filter-hot" aria-label="熱門優先"><option value="">熱門優先</option><option value="ktv">KTV 點播榜</option><option value="charts">有榜單紀錄</option><option value="unranked">暫無排名</option></select>
+<button id="filter-reset">重設</button></div>
       <div id="songs"></div>
     </div>
     <div id="pane-queue" hidden><ul id="queue"></ul></div>
@@ -349,31 +407,15 @@ li .art { width:58px; height:50px; }
     pause: '<svg viewBox="0 0 24 24"><path class="fill" d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>',
     plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
     heart: '<svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>',
-    front: '<svg viewBox="0 0 24 24"><path d="M12 19V6M6 11l6-6 6 6"/></svg>'
   };
   // ---- theme: same ids and fonts as src/shared/theme.ts ----
-  var FONTS = {
-    neon: ["Chiron+Sung+HK:wght@700;900", "Chiron+Hei+HK:wght@400;500;700", "Tilt+Neon"],
-    bauhaus: ["Jost:wght@600;800", "Noto+Sans+TC:wght@400;700;900"],
-    brutal: ["Archivo+Black", "Noto+Sans+TC:wght@400;700;900"],
-    ink: ["LXGW+WenKai+TC:wght@400;700", "Noto+Serif+TC:wght@400;700", "Cormorant+Garamond:ital,wght@1,500"],
-    hifi: ["Michroma", "Share+Tech+Mono", "Noto+Sans+TC:wght@400;500;700"],
-    citypop: ["Yellowtail", "Noto+Sans+TC:wght@400;700;900"],
-    riso: ["Noto+Serif+TC:wght@700;900", "Noto+Sans+TC:wght@400;500;700"],
-    glass: ["Manrope:wght@500;700;800", "Noto+Sans+TC:wght@400;500;700;800"]
-  };
+  var themeIds = ["lounge","neon","bauhaus","brutal","ink","hifi","citypop","riso","glass"];
   var AMB = [["#1f7a80","#3da394","#14323a"],["#d0612e","#fa9159","#5a2a35"],["#3b4a9c","#525c8f","#1b1f3a"],["#b8456a","#d9667f","#3a1a2c"],
              ["#6a4fc9","#8f7ad9","#241b48"],["#2f7fb8","#5aa6d9","#13304a"],["#b88a2a","#c9a23f","#3a2a10"],["#3f9a4a","#6fb36a","#16361a"]];
-  var fontsDone = {};
   function applyTheme(t, song) {
     var root = document.documentElement;
-    t = (t && (t === "lounge" || FONTS[t])) ? t : "lounge";
+    t = themeIds.includes(t) ? t : "lounge";
     if (root.dataset.theme !== t) { root.dataset.theme = t; store.set("kara.theme", t); }
-    (FONTS[t] || []).forEach(function (f) {
-      if (fontsDone[f]) return; fontsDone[f] = 1;
-      var l = document.createElement("link"); l.rel = "stylesheet"; l.href = "https://fonts.googleapis.com/css2?family=" + f + "&display=swap";
-      document.head.appendChild(l);
-    });
     var a = song ? AMB[hash(song.id) % 8] : null;
     ["a", "b", "c"].forEach(function (k, i) { if (a) root.style.setProperty("--amb-" + k, a[i]); else root.style.removeProperty("--amb-" + k); });
     var tc = getComputedStyle(root).getPropertyValue("--bg").trim();
@@ -411,6 +453,10 @@ li .art { width:58px; height:50px; }
   }
   function send(cmd) {
     if (!ws || ws.readyState !== 1) { toast("還沒連上，請稍等"); return false; }
+    if (cmd.cmd === "add" || cmd.cmd === "add_live" || cmd.cmd === "add_bili" || cmd.cmd === "add_bili_batch") {
+      cmd.singer = nickname;
+      cmd.guest = { id: guestId, avatar: avatar };
+    }
     ws.send(JSON.stringify(cmd)); return true;
   }
   function api(path) {
@@ -418,38 +464,180 @@ li .art { width:58px; height:50px; }
   }
 
   // ---- songs ----
+  $("seek").onclick=function(e){
+    if (!tick.duration) return;
+    var rect=this.getBoundingClientRect();
+    send({cmd:"seek",seconds:tick.duration*Math.min(1,Math.max(0,(e.clientX-rect.left)/rect.width))});
+  };
+  var onlineSeq=0, onlineRows=[], picks=[], picking=false;
+  $("bili-ktv").checked=store.get("kara.bili.ktv")!=="0";
+  $("bili-ktv").onchange=function(){
+    store.set("kara.bili.ktv",this.checked?"1":"0");
+    openBili();
+  };
+  function paintPicks(){
+    var box=$("bili-results"), top=box.scrollTop;
+    $("bili-multi").hidden=!onlineRows.length;
+    $("bili-multi").textContent=picking?"取消":"多選";
+    $("bili-submit").hidden=!picking;
+    $("bili-submit").disabled=!picks.length;
+    $("bili-submit").textContent="點播 "+picks.length+" 首";
+    box.innerHTML="<ul>"+onlineRows.map(function(row,i){
+      var n=picks.indexOf(i)+1;
+      return '<li><button style="text-align:left;flex:1;padding:10px 0" data-video="'+i+'">'+esc(row[1])+'</button><button class="ib add '+(n?'picked':'')+'" data-video="'+i+'">'+(n||ICON.plus)+'</button></li>';
+    }).join("")+"</ul>";
+    box.scrollTop=top;
+  }
+  $("bili-multi").onclick=function(){picking=!picking;picks=[];paintPicks();};
+  $("bili-submit").onclick=function(){
+    if(!picking || !picks.length)return;
+    if(send({cmd:"add_bili_batch",items:picks.map(function(i){return onlineRows[i];})})){
+      toast("已送出 "+picks.length+" 首");picking=false;picks=[];paintPicks();$("online").hidden=true;
+    }
+  };
+  function searchOnline(q){
+    var seq=++onlineSeq, box=$("bili-results");
+    box.textContent="正在搜尋 B 站…";
+    api("/api/bili?q="+encodeURIComponent(q)).then(function(result){
+      if(seq!==onlineSeq)return;
+      onlineRows=result.items||[];
+      if(!onlineRows.length){box.textContent=result.error||"沒有找到影片";return;}
+      paintPicks();
+    }).catch(function(){if(seq===onlineSeq)box.textContent="搜尋失敗，請重試或貼上連結";});
+  }
+  $("bili-results").onclick=function(e){
+    var b=e.target.closest("[data-video]");if(!b)return;
+    var index=+b.dataset.video, row=onlineRows[index];
+    if(row && picking){
+      var pos=picks.indexOf(index);
+      if(pos<0)picks.push(index);else picks.splice(pos,1);
+      paintPicks();return;
+    }
+    if(row && send({cmd:"add_bili",link:row[0],title:row[1],front:false})){
+      toast("已點 · "+row[1]); $("online").hidden=true;
+    }
+  };
+  function openBili(){
+    var q=$("q").value.trim() || "伴奏";
+    ++onlineSeq;
+    picking=false;picks=[];onlineRows=[];paintPicks();
+    $("bili-query").textContent="";
+    $("online").hidden=false;
+    $("bili-site").href="https://search.bilibili.com/";
+    if (/^(BV[a-zA-Z0-9]{10}$|https:)/.test(q)) { $("bili-link").value=q; return; }
+    if($("bili-ktv").checked && !/ktv/i.test(q.normalize("NFKC"))) q+=" KTV";
+    $("bili-query").textContent="搜尋「"+q+"」";
+    $("bili-site").href="https://search.bilibili.com/video?keyword="+encodeURIComponent(q);
+    searchOnline(q);
+  }
+  $("bili").onclick=function(){if($("online").hidden) openBili();else $("online").hidden=true;};
+  $("bili-add").onclick=function(){
+    var link=$("bili-link").value.trim();
+    if(!link)return;
+    var name=(link.match(/【([^】]+)】/)||[])[1] || $("q").value.trim();
+    if(send({cmd:"add_bili",link:link,title:/^https:/.test(name)?"":name,front:false})){
+      $("bili-link").value="";toast("已送出點歌");
+    }
+  };
   var searchTimer = 0;
   function songRow(s) {
-    return '<li>' + art(s) + '<div class="info"><div class="t">' + esc(s.title) + '</div><div class="s">' +
-      (s.format === "ultrastar" ? '<span class="tagl">歌譜 · </span>' : "") + esc(s.artist || "未知歌手") + '</div></div>' +
+    return '<li class="record">' + art(s) + '<div class="info"><div class="t">' + esc(s.title) + '</div><div class="s">' +
+      (s.format === "ultrastar" ? '<span class="tagl">歌譜 · </span>' : "") + (s.language ? esc(s.language) + " · " : "") + esc(s.artist || "未知歌手") + '</div>' + (s.rank?'<div class="s chart-source">'+esc(s.rank)+'</div>':'')+'</div>' +
       '<div class="acts"><button class="ib' + (s.fav ? " on" : "") + '" data-fav="' + s.id + '" aria-label="收藏">' + ICON.heart + '</button>' +
-      '<button class="ib" data-front="' + s.id + '" data-title="' + esc(s.title) + '" aria-label="插播">' + ICON.front + '</button>' +
+      '<button class="ib insert" data-front="' + s.id + '" data-title="' + esc(s.title) + '" aria-label="插隊到下一首">插隊</button>' +
       '<button class="ib add" data-add="' + s.id + '" data-title="' + esc(s.title) + '" aria-label="點歌">' + ICON.plus + '</button></div></li>';
   }
+  var filterKeys=["lang","kind","style","era","hot"];
+  function filters(){
+    return filterKeys.map(function(k){return $("filter-"+k).value;}).filter(Boolean).join("|");
+  }
+  filterKeys.forEach(function(k){
+    $("filter-"+k).onchange=function(){loadSongs();};
+  });
+  $("filter-reset").onclick=function(){
+    filterKeys.forEach(function(k){$("filter-"+k).value="";});
+    document.dispatchEvent(new Event("kara-sync"));
+    loadSongs();
+  };
+  var requestSeq = 0;
   function loadSongs() {
-    var q = $("q").value.trim();
-    var box = $("songs");
-    if (view === "artists" && !q && !artist) {
-      api("/api/artists").then(function (list) {
-        box.innerHTML = list.length ? '<div class="artists">' + list.map(function (a) {
-          return '<button class="artist" data-artist="' + esc(a.name) + '">' + art(a.cover ? { id: a.cover, title: a.name, cover: true } : { id: "artist:" + a.name, title: a.name }) +
-            '<span>' + esc(a.name) + '<small>' + a.count + ' 首</small></span></button>';
-        }).join("") + '</div>' : '<div class="empty"><b>還沒有歌手資料</b></div>';
-      }).catch(offline);
-      return;
-    }
+    var seq = ++requestSeq;
+    var q = $("q").value.trim(), box = $("songs");
+    var artists = view === "artists" && !q && !artist;
     var v = artist ? "artist" : (view === "artists" ? "all" : view);
-    api("/api/library?q=" + encodeURIComponent(q) + "&view=" + v + "&artist=" + encodeURIComponent(artist)).then(function (songs) {
-      var head = artist ? '<button class="back" data-back="1">‹ 全部歌手</button>' : "";
-      box.innerHTML = head + (songs.length ? '<ul>' + songs.map(songRow).join("") + '</ul>' :
-        '<div class="empty"><b>這裡還沒有歌曲</b>' + (view === "fav" ? "按愛心收藏喜歡的歌" : "換個關鍵字試試") + '</div>');
-    }).catch(offline);
+    var url = artists ? "/api/artists?" : "/api/library?q=" + encodeURIComponent(q) + "&view=" + v + "&artist=" + encodeURIComponent(artist) + "&";
+    var grouped=(view==="all" || view==="artists")&&!q;
+    $("group-tools").hidden=!grouped;
+    if(grouped)url+="filters="+encodeURIComponent(filters())+"&";
+    function more(offset) {
+      api(url + "offset=" + offset + "&limit=48").then(function (page) {
+        if (seq !== requestSeq) return;
+        if (!offset) {
+          var head = artist ? '<button class="back" data-back="1">‹ 全部歌手</button>' : "";
+          if (!page.total) {
+            box.innerHTML = head + '<div class="empty"><b>沒有符合的結果</b>' + (view === "fav" ? "按愛心收藏喜歡的歌" : (q ? '<button class="back" data-online="1">去 B 站搜</button>' : (grouped && filters()?"請重設或放寬篩選":"換個關鍵字試試"))) + '</div>';
+            return;
+          }
+          box.innerHTML = head + (artists ? '<div id="rows" class="artists"></div>' : '<ul id="rows"></ul>') + '<button class="back" id="moreRows"></button>';
+        }
+        $("rows").insertAdjacentHTML("beforeend", page.items.map(artists ? function (a) {
+          return '<button class="artist portrait" data-artist="' + esc(a.name) + '">' + art(a.cover ? { id: a.cover, title: a.name, cover: true } : { id: "artist:" + a.name, title: a.name }) +
+            '<span>' + esc(a.name) + '<small>' + a.count + ' 首</small></span></button>';
+        } : songRow).join(""));
+        var next = offset + page.items.length, btn = $("moreRows");
+        btn.hidden = next >= page.total || !page.items.length;
+        btn.disabled = false;
+        btn.textContent = "載入更多 · " + next + " / " + page.total;
+        btn.onclick = function () { btn.disabled = true; more(next); };
+      }).catch(function () { if (seq === requestSeq) offline(); });
+    }
+    more(0);
   }
   function offline() { $("songs").innerHTML = '<div class="empty"><b>讀不到歌單</b>請確認手機和電腦在同一個 Wi-Fi</div>'; }
 
-  $("q").addEventListener("input", function () { clearTimeout(searchTimer); searchTimer = setTimeout(loadSongs, 200); });
-  $("name").value = store.get("kara.name") || "";
-  $("name").addEventListener("change", function () { store.set("kara.name", $("name").value.trim()); });
+  $("q").addEventListener("input", function () { $("online").hidden=true; clearTimeout(searchTimer); searchTimer = setTimeout(loadSongs, 120); });
+  // Remember the profile per browser, even if the room key changes.
+  var faces = ["🐼","🐱","🦊","🐯","🐰","🐶","🐧","🐨","🐳","🦁","🐸","🐻"];
+  var guestId = store.get("kara.guest");
+  if (!/^[0-9a-f]{16}$/.test(guestId)) {
+    guestId = Array.from(crypto.getRandomValues(new Uint8Array(8)), function (b) {
+      return b.toString(16).padStart(2, "0");
+    }).join("");
+    store.set("kara.guest", guestId);
+  }
+  var defaultName = "來賓" + String(hash(guestId) % 10000).padStart(4, "0");
+  var nickname = (store.get("kara.name") || "").trim() || defaultName;
+  var avatar = store.get("kara.avatar");
+  if (!faces.includes(avatar)) avatar = faces[hash(guestId) % faces.length];
+  var selected;
+  function showProfile() {
+    $("nickname").textContent = nickname;
+    $("face").textContent = avatar;
+  }
+  function selectFace(face) {
+    selected = face;
+    $("faces").innerHTML = faces.map(function (f) {
+      return '<button type="button" aria-pressed="' + (f === selected) + '">' + f + '</button>';
+    }).join("");
+  }
+  showProfile();
+  $("profile").onclick = function () {
+    $("name").placeholder = defaultName;
+    $("name").value = nickname === defaultName ? "" : nickname;
+    selectFace(avatar);
+    $("edit").showModal();
+  };
+  $("faces").onclick = function (e) {
+    if (e.target.tagName === "BUTTON") selectFace(e.target.textContent);
+  };
+  $("cancel").onclick = function () { $("edit").close(); };
+  $("profile-form").onsubmit = function () {
+    nickname = $("name").value.trim() || defaultName;
+    avatar = selected;
+    store.set("kara.name", nickname);
+    store.set("kara.avatar", avatar);
+    showProfile();
+  };
   $("chips").addEventListener("click", function (e) {
     var b = e.target.closest("button"); if (!b) return;
     view = b.dataset.view; artist = "";
@@ -457,14 +645,15 @@ li .art { width:58px; height:50px; }
     loadSongs();
   });
   $("songs").addEventListener("click", function (e) {
-    var b = e.target.closest("button"); if (!b) return;
+    var b = e.target.closest("button") || e.target.closest(".record")?.querySelector("[data-add]");
+    if (!b) return;
+    if (b.dataset.online) { openBili(); return; }
     if (b.dataset.artist) { artist = b.dataset.artist; loadSongs(); return; }
     if (b.dataset.back) { artist = ""; loadSongs(); return; }
     if (b.dataset.fav) { send({ cmd: "favorite", song_id: b.dataset.fav }); b.classList.toggle("on"); return; }
-    var name = $("name").value.trim(); store.set("kara.name", name);
     var id = b.dataset.add || b.dataset.front;
-    if (id && send({ cmd: "add", song_id: id, singer: name, front: !!b.dataset.front }))
-      toast((b.dataset.front ? "已插播：" : "已點：") + b.dataset.title);
+    if (id && send({ cmd: "add", song_id: id, front: !!b.dataset.front }))
+      toast((b.dataset.front ? "已插隊：" : "已點：") + b.dataset.title);
   });
 
   // ---- add songs: upload / AirPlay / external source ----
@@ -508,9 +697,8 @@ li .art { width:58px; height:50px; }
         return (lrc ? put(lrc, { name: lrc.name, stem: r.stem }) : Promise.resolve()).then(function () { return r; });
       })
       .then(function (r) {
-        var name = $("name").value.trim();
         if ($("up-sep").checked && r.song_id) send({ cmd: "separate", song_id: r.song_id });
-        if ($("up-add").checked && r.song_id) send({ cmd: "add", song_id: r.song_id, singer: name, front: false });
+        if ($("up-add").checked && r.song_id) send({ cmd: "add", song_id: r.song_id, front: false });
         note($("up-sep").checked ? "已加入歌庫。AI 去人聲在背景處理，完成前先播原曲。" : "已加入歌庫。");
         toast("已上傳：" + (title || audio.name));
         files = []; $("file").value = ""; $("pick-text").textContent = "選擇音訊檔（可加 .lrc 歌詞）";
@@ -520,8 +708,7 @@ li .art { width:58px; height:50px; }
       .then(function () { $("up-prog").hidden = true; });
   };
   function addLive(source, now) {
-    var name = $("name").value.trim();
-    if (send({ cmd: "add_live", source: source, singer: name, front: true })) {
+    if (send({ cmd: "add_live", source: source, front: true })) {
       if (now && state && state.now) send({ cmd: "skip" });
       toast(source === "airplay" ? "已插播 AirPlay" : source === "bluetooth" ? "已插播藍牙" : "已插播外部音源");
     }
@@ -587,25 +774,30 @@ li .art { width:58px; height:50px; }
 
   // ---- state ----
   function renderState(s) {
+    if(s.load_error && (!state || state.load_error!==s.load_error))toast(s.load_error);
+    var artChanged = state && state.art_revision !== s.art_revision;
+    if (artChanged && document.querySelector("main")?.scrollTop === 0 && !$("pane-songs").hidden) loadSongs();
     var prevNow = state && state.now ? state.now.qid : null;
     state = s;
     var now = s.now;
     var song = now && now.song;
     applyTheme(s.theme, song);
-    if ((now ? now.qid : null) !== prevNow || !$("now-art").dataset.set) {
+    if ((now ? now.qid : null) !== prevNow || artChanged || !$("now-art").dataset.set) {
       $("now-art").outerHTML = art(song).replace('class="art"', 'class="art" id="now-art" data-set="1"');
     }
     $("now-tag").textContent = song ? (s.loading ? "準備中" : song.live ? (s.playing ? "臨時歌曲 · 直播中" : "臨時歌曲 · 已靜音") : (s.playing ? "正在演唱" : "已暫停")) : "尚未開唱";
     $("now-title").textContent = song ? song.title : "點一首，開始今天的演唱";
-    $("now-sub").textContent = song ? (song.artist || "未知歌手") + " · 演唱：" + now.singer : "在下面選歌，按 ＋ 加入已點";
+    $("now-sub").textContent = song ? (song.artist || "未知歌手") + " · " + now.avatar + " " + now.singer + " 點歌" : "在下面選歌，按 ＋ 加入已點";
+    $("vocal").hidden = !s.dual;
+    $("vocal").textContent = s.original ? "原唱" : "伴奏";
+    $("vocal").setAttribute("aria-pressed",String(!!s.original));
     $("toggle").innerHTML = s.playing ? ICON.pause : ICON.play;
     var g = $("gain"); if (document.activeElement !== g) g.value = Math.round(s.gain * 100);
     $("qcount").textContent = s.queue.length ? "(" + s.queue.length + ")" : "";
     renderMore(s);
-    var mine = $("name").value.trim();
     $("queue").innerHTML = s.queue.length ? s.queue.map(function (it, i) {
       return '<li><span class="num">' + String(i + 1).padStart(2, "0") + '</span>' + art(it.song) + '<div class="info"><div class="t">' + esc(it.song ? it.song.title : "?") +
-        '</div><div class="s">' + esc(it.singer) + (mine && it.singer === mine ? " · 我" : "") + '</div></div><div class="acts">' +
+        '</div><div class="s">' + esc(it.avatar) + " " + esc(it.singer) + (it.guest_id === guestId ? "（我）" : "") + " 點歌" + '</div></div><div class="acts">' +
         '<button class="ib" data-up="' + it.qid + '"' + (i === 0 ? " disabled" : "") + ' aria-label="往前">↑</button>' +
         '<button class="ib" data-del="' + it.qid + '" aria-label="刪除">✕</button></div></li>';
     }).join("") : '<li class="empty" style="display:block"><b>還沒有排隊的歌</b>到「點歌」選幾首吧</li>';
@@ -616,6 +808,9 @@ li .art { width:58px; height:50px; }
     if (b.dataset.del) send({ cmd: "remove", qid: +b.dataset.del });
   });
 
+  $("vocal").onclick = function () {
+    if (state && state.dual && state.now) send({cmd:"vocal", qid:state.now.qid, original:!state.original});
+  };
   $("toggle").onclick = function () { send({ cmd: "toggle" }); };
   $("skip").onclick = function () { send({ cmd: "skip" }); };
   $("restart").onclick = function () { send({ cmd: "restart" }); };
@@ -645,6 +840,8 @@ li .art { width:58px; height:50px; }
   loadSongs();
   connect();
 })();
+/*KARA_OPTIONS*/
+/*KARA_TYPE_JS*/
 </script>
 </body>
 </html>

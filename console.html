@@ -17,6 +17,7 @@
     <button id="search-clear" class="icon-btn" hidden aria-label="清除">✕</button>
   </label>
   <div class="top-actions">
+    <button id="bili" class="pill bili">B 站點歌</button>
     <button class="pill" id="btn-phone"><svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.5" /><path d="M11 17.5h2" /></svg><span id="phone-label">手機點歌</span></button>
     <button class="pill" id="btn-theme"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.6-.8 1.3-1.7-.4-1 .3-2.3 1.6-2.3H17a4 4 0 0 0 4-4c0-5.5-4-10-9-10z" /><circle cx="7.5" cy="11" r="1.2" class="fill" /><circle cx="10.5" cy="7" r="1.2" class="fill" /><circle cx="15" cy="7.5" r="1.2" class="fill" /></svg><span>風格</span></button>
     <button class="pill" id="btn-settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg><span id="audio-label">聲音設定</span><i class="dot" id="audio-dot"></i></button>
@@ -28,7 +29,7 @@
 <nav class="nav" id="nav">
   <button data-page="home" class="on">推薦點歌</button>
   <button data-page="artists">歌手選歌</button>
-  <button data-page="all">全部歌曲</button>
+  <button data-page="all">分類點歌</button>
   <button data-page="recent">最近唱過</button>
   <button data-page="fav">我的收藏</button>
   <button data-page="new">新加入</button>
@@ -41,7 +42,7 @@
       <h2>已點歌曲</h2><span class="badge" id="queue-count">0</span>
       <span class="spacer"></span><button class="link" id="btn-clear" hidden>清空</button>
     </div>
-    <label class="singer">演唱者 <input id="singer" placeholder="輸入名字" maxlength="16" /></label>
+    <label class="singer">點歌者 <input id="singer" placeholder="點歌台" maxlength="16" /></label>
     <ul class="queue-list" id="queue"></ul>
     <button class="big-btn" id="btn-next">開始歡唱</button>
   </aside>
@@ -57,6 +58,9 @@
   </div>
   <div class="transport">
     <div class="tbtns">
+      <div id="vocal-controls" hidden>
+        <button id="btn-vocal" title="切換原唱與伴奏" aria-label="原唱模式">伴奏</button>
+      </div>
       <button class="icon-btn" id="btn-restart" title="重唱"><svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 1 0 2-5" /><path d="M5 3v4h4" /></svg></button>
       <button class="play" id="btn-toggle" title="播放／暫停"></button>
       <button class="icon-btn" id="btn-skip" title="切歌"><svg viewBox="0 0 24 24"><path d="M6 5l9 7-9 7z" class="fill" /><path d="M18 5v14" /></svg></button>

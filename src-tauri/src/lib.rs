@@ -1,9 +1,15 @@
 mod airplay;
+mod artwork;
+mod bili;
 mod bluetooth;
 mod core;
+mod catalog;
 mod engine;
 mod library;
+mod ktv;
 mod media;
+mod voice;
+mod preload;
 mod separate;
 mod server;
 
@@ -57,14 +63,14 @@ fn list_devices(st: tauri::State<AppState>, api: Option<String>) -> Vec<DeviceIn
 }
 
 #[tauri::command]
-fn open_device(st: tauri::State<AppState>, api: Option<String>, device_id: u32, buffer_frames: u32) -> Result<(), String> {
+fn open_device(st: tauri::State<AppState>, api: Option<String>, device_id: u32, buffer_frames: u32, output_only: Option<bool>) -> Result<(), String> {
     let mut c = st.core.lock().unwrap();
     let api = api.unwrap_or_default();
     c.carry_clock();
-    let err = c.engine.pin_mut().open(&api, device_id, 48000, buffer_frames);
+    let err = c.engine.pin_mut().open(&api, device_id, 48000, buffer_frames, output_only.unwrap_or(false));
     c.resync_engine();
     c.touch();
-    *st.device.lock().unwrap() = json!({"api": api, "id": device_id, "buffer": buffer_frames, "error": err.to_string()});
+    *st.device.lock().unwrap() = json!({"api": api, "id": device_id, "buffer": buffer_frames, "output_only": output_only.unwrap_or(false), "error": err.to_string()});
     if err.is_empty() { Ok(()) } else { Err(err) }
 }
 
@@ -84,7 +90,8 @@ fn close_device(st: tauri::State<AppState>) {
 }
 
 #[tauri::command]
-fn command(st: tauri::State<AppState>, cmd: Cmd) -> Result<(), String> {
+async fn command(st: tauri::State<'_,AppState>, mut cmd: Cmd) -> Result<(), String> {
+    if let Cmd::AddBili{link,..}=&mut cmd{*link=bili::resolve(link.clone()).await?;}
     st.core.lock().unwrap().apply(cmd, "console")
 }
 
@@ -94,14 +101,14 @@ fn get_state(st: tauri::State<AppState>) -> Value {
 }
 
 #[tauri::command]
-fn library(st: tauri::State<AppState>, q: String, view: Option<String>, artist: Option<String>) -> Vec<SongPub> {
-    let b = Browse { q, view: view.unwrap_or_default(), artist: artist.unwrap_or_default() };
-    st.core.lock().unwrap().browse(&b)
+fn library(st: tauri::State<AppState>, q: String, view: Option<String>, artist: Option<String>, filters:Option<String>, offset: usize, limit: usize) -> catalog::Page<SongPub> {
+    let b = Browse { filters:filters.unwrap_or_default(),q, view: view.unwrap_or_default(), artist: artist.unwrap_or_default() };
+    st.core.lock().unwrap().page(&b, offset, limit.min(256))
 }
 
 #[tauri::command]
-fn artists(st: tauri::State<AppState>) -> Vec<Value> {
-    st.core.lock().unwrap().artists()
+fn artists(st: tauri::State<AppState>, filters:Option<String>,offset: usize, limit: usize) -> catalog::Page<Value> {
+    st.core.lock().unwrap().artist_page(filters.as_deref().unwrap_or(""),offset,limit.min(256))
 }
 
 #[tauri::command]
@@ -110,12 +117,13 @@ fn lyrics(st: tauri::State<AppState>, song_id: String) -> String {
 }
 
 #[tauri::command]
-fn set_music_dir(st: tauri::State<AppState>, path: String) -> Result<usize, String> {
-    let p = path.trim();
-    st.core
-        .lock()
-        .unwrap()
-        .set_music_dir(if p.is_empty() { None } else { Some(p.into()) })
+async fn set_music_dir(st: tauri::State<'_, AppState>, path: String) -> Result<usize, String> {
+    let core = st.core.clone();
+    let dir = (!path.trim().is_empty()).then(|| std::path::PathBuf::from(path.trim()));
+    let ready = tauri::async_runtime::spawn_blocking(move || Core::prepare_library(dir))
+        .await.map_err(|e| e.to_string())?;
+    let result = core.lock().unwrap().install_library(ready);
+    result
 }
 
 #[tauri::command]
@@ -159,7 +167,7 @@ fn place_tv(app: &AppHandle) {
         Some(c) => m.position() != c.position() || m.name() != c.name(),
         None => false,
     });
-    let preview = st.tv_preview.load(Ordering::Relaxed);
+    let preview = st.tv_preview.load(Ordering::Relaxed) || st.core.lock().unwrap().streaming();
     let existing = app.get_webview_window("tv");
 
     let mode = if let Some(m) = external {
@@ -170,6 +178,8 @@ fn place_tv(app: &AppHandle) {
         let w = match existing {
             Some(w) => w,
             None => match WebviewWindowBuilder::new(app, "tv", WebviewUrl::App("tv.html".into()))
+                .initialization_script_for_all_frames(include_str!("bili-player.js"))
+                .on_new_window(|_,_|tauri::webview::NewWindowResponse::Deny)
                 .title("Kara TV")
                 .decorations(false)
                 .visible(false)
@@ -197,6 +207,8 @@ fn place_tv(app: &AppHandle) {
         *st.tv_placed.lock().unwrap() = None;
         if existing.is_none() {
             let _ = WebviewWindowBuilder::new(app, "tv", WebviewUrl::App("tv.html".into()))
+                .initialization_script_for_all_frames(include_str!("bili-player.js"))
+                .on_new_window(|_,_|tauri::webview::NewWindowResponse::Deny)
                 .title("Kara TV 預覽")
                 .inner_size(960.0, 540.0)
                 .build();
@@ -233,40 +245,46 @@ fn place_tv(app: &AppHandle) {
 fn start_ticker(app: AppHandle, core: Shared, tx: broadcast::Sender<Arc<str>>) {
     std::thread::spawn(move || {
         let mut last_version = 0u64;
-        let mut n: u64 = 0;
+        let mut preload = preload::Preload::default();
+        use std::time::{Instant, SystemTime, UNIX_EPOCH};
+        let mut next_clock = Instant::now();
+        let mut next_phone = next_clock;
+        let mut next_snapshot = next_clock;
+        let mut sleep_ms = 6;
         loop {
-            std::thread::sleep(Duration::from_millis(33));
-            n += 1;
-            let (status, now_qid, state) = {
+            std::thread::sleep(Duration::from_millis(sleep_ms));
+            let (status, now_qid, sampled_at, state) = {
                 let mut c = core.lock().unwrap();
-                if let Some(p) = c.take_pending() {
-                    let core2 = core.clone();
-                    std::thread::spawn(move || {
-                        // Stops early if the song is skipped while it decodes.
-                        let pcm = media::decode(&p.path, &|| p.is_stale());
-                        if !p.is_stale() {
-                            core2.lock().unwrap().finish_load(p.qid, pcm);
-                        }
-                    });
+                preload.poll(&mut c);
+                sleep_ms = if c.now.is_some() { 6 } else { 24 };
+                if c.version == last_version && Instant::now() < next_clock { continue; }
+                next_clock = Instant::now() + Duration::from_millis(30);
+                let mut s = c.tick();
+                // An automatic end-of-song advance changes the queue inside tick.
+                if c.loading {
+                    preload.poll(&mut c);
+                    s = c.tick();
                 }
-                let s = c.tick();
+                let sampled_at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
                 let qid = c.now.as_ref().map(|q| q.qid);
                 let state = (c.version != last_version).then(|| {
                     last_version = c.version;
                     c.state_json()
                 });
-                (s, qid, state)
+                (s, qid, sampled_at, state)
             };
             if let Some(state) = state {
                 let _ = app.emit("state", &state);
                 let _ = tx.send(state.to_string().into());
             }
-            let _ = app.emit("playback", json!({"status": status, "qid": now_qid}));
-            if n % 30 == 0 {
+            let _ = app.emit("playback", json!({"status": status, "qid": now_qid, "sampled_at": sampled_at}));
+            if Instant::now() >= next_snapshot {
+                next_snapshot = Instant::now() + Duration::from_secs(1);
                 write_snapshot(&app, &status);
             }
             // Phones get a lighter 5 Hz clock.
-            if n % 6 == 0 {
+            if Instant::now() >= next_phone {
+                next_phone = Instant::now() + Duration::from_millis(200);
                 let t = json!({"type": "tick", "position": status.position, "duration": status.duration,
                                "playing": status.playing, "qid": now_qid});
                 let _ = tx.send(t.to_string().into());
@@ -309,7 +327,11 @@ fn start_monitor_watch(app: AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(move |invoke| {
+            if !matches!(invoke.message.webview().label(),"console"|"tv"){return false}
+            let handler:fn(tauri::ipc::Invoke<tauri::Wry>)->bool=tauri::generate_handler![
+            bili::bili_search,
+            bili::bili_report,
             audio_apis,
             list_devices,
             open_device,
@@ -326,13 +348,17 @@ pub fn run() {
             tv_status,
             set_tv_preview,
             data_dir
-        ])
+            ];
+            handler(invoke)
+        })
         .setup(move |app| {
             let data_dir = app.path().app_data_dir().ok();
             let core: Shared = Arc::new(Mutex::new(Core::new(data_dir.clone())));
+            artwork::watch(&core);
+            voice::start(&core, data_dir.as_deref());
             let (tx, _) = broadcast::channel::<Arc<str>>(256);
             let key = std::env::var("KARA_ROOM_KEY").unwrap_or_else(|_| server::random_key());
-            let info = tauri::async_runtime::block_on(server::start(core.clone(), tx.clone(), key));
+            let info = tauri::async_runtime::block_on(server::start(app.handle().clone(),core.clone(), tx.clone(), key));
             if info.ok {
                 println!("[kara] 手機點歌：{}", info.url);
             } else {

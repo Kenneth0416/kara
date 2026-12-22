@@ -1,0 +1,79 @@
+/* Albums and portraits share a square footprint. Keep videos widescreen. */
+.grid.squares {justify-items:center;padding:5px 6px 7px;overflow:auto;scrollbar-width:thin;grid-auto-rows:var(--side);align-content:space-evenly}
+.grid.squares .card {width:min(100%,var(--side));align-self:start}
+.grid .record,.grid .portrait,#rows .record,#rows .portrait {
+  position:relative;isolation:isolate;cursor:pointer;aspect-ratio:1;overflow:hidden;padding:0;
+  border-radius:var(--cut,var(--radius));box-shadow:var(--finish,var(--edge));color:#fff;text-align:left;min-width:0;
+}
+.grid .record .cover,.grid .portrait .cover,#rows .record .art {position:absolute;inset:0;width:100%;height:100%;aspect-ratio:1;border-radius:0}
+.record .art,.portrait .art {transition:scale .18s ease}
+@media(hover:hover){.record:hover .art,.portrait:hover .art{scale:1.045}}
+.grid .record .cover::after,#rows .record::before,.grid .portrait .cover::after,#rows .portrait::after {
+ content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(transparent 34%,#05070a47 52%,#05070af7);z-index:1
+}
+.grid .record .body,#rows .record .info {position:absolute;inset:auto 0 0;z-index:2;padding:9px 11px 11px;cursor:pointer;line-height:1.25;border:none}
+.grid .record .t,#rows .record .t {font-size:16px;font-weight:800;color:white}
+.grid .record .a,#rows .record .s {font-size:12px;color:#ffffffce}
+.grid .record .add {background:var(--accent);color:var(--on-accent);width:34px;height:34px}
+.grid .record .add.done {background:white;color:#101413}
+.grid .record :is(.badges,.heart,.chart-label,.sep-btn) {z-index:2}
+.grid .record .badges {max-width:calc(100% - 52px);flex-wrap:wrap}
+.grid .record .heart {color:white}
+.grid .record .heart.on {color:#ff6580}
+.grid .record .chart-label {bottom:57px;left:10px;max-width:calc(100% - 20px);background:#0b1015d9;color:#fff;font-size:11px}
+.grid .record .sep-btn {bottom:56px;z-index:3}
+.grid .record .cover:has(.sep-btn):hover .chart-label {visibility:hidden}
+.grid .portrait .name,#rows .portrait span {position:absolute;left:12px;right:12px;bottom:12px;z-index:2;color:white}
+.grid .portrait .name b,#rows .portrait span {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.grid .portrait .name b {font-size:17px}
+.grid .portrait .name span,#rows .portrait small {color:#ffffffcf}
+.grid .portrait .art {background-position:center 25%}
+.grid .portrait:focus-visible,.record:focus-within {outline:3px solid var(--accent);outline-offset:-3px}
+#songs ul#rows {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,46%),1fr));gap:12px;margin:0;padding:0}
+#rows li.record {display:block;border:0;margin:0;max-width:230px;width:100%}
+#rows .record .info {padding:0 47px 10px 10px}
+#rows .record .chart-source {position:absolute;left:10px;bottom:55px;background:#080a0ccc;color:white;border-radius:5px;padding:3px 5px;max-width:calc(100% - 20px);font-size:11px}
+#rows .record .acts {display:contents}
+#rows .record .ib {position:absolute;z-index:3;right:8px;top:8px;background:#101418b8;color:white;box-shadow:none}
+#rows .record .ib.on {color:#ff688c}
+#rows .record .ib.add {top:auto;bottom:10px;background:var(--accent);color:var(--on-accent)}
+#rows .record .insert {left:8px;right:auto;width:48px;border-radius:12px}
+#rows.artists {grid-template-columns:repeat(auto-fill,minmax(min(145px,46%),1fr))}
+#rows .portrait .art .glyph {display:block;font-size:42px}
+[data-theme=lounge] {--cut:16px;--finish:0 2px 6px #0003}
+[data-theme=neon] {--cut:10px;--finish:0 0 0 1px #e782f5,0 0 10px #ec35cc55}
+[data-theme=neon] .record .chart-label {background:#100c22ec;color:#78fffe;border:1px solid #78fffe66}
+[data-theme=neon] .portrait {--finish:0 0 0 2px #6df9fe,0 0 16px #00d4e780}
+:is([data-theme=lounge],[data-theme=neon],[data-theme=glass]) :is(.grid,#rows) .portrait {border-radius:50%;text-align:center}
+:is([data-theme=lounge],[data-theme=neon],[data-theme=glass]) :is(.grid .portrait .name,#rows .portrait span) {bottom:10%;left:15%;right:15%;text-align:center}
+[data-theme=bauhaus] {--cut:0;--finish:0 0 0 2px #151515}
+[data-theme=bauhaus] .portrait {--cut:50% 0 0 0}
+[data-theme=bauhaus] .grid .record .body {background:#153c9d;border-top:4px solid #ffcd36}
+[data-theme=brutal] {--cut:6px;--finish:0 0 0 3px #111,5px 5px #111}
+[data-theme=brutal] .portrait .name,[data-theme=brutal] #rows .portrait span {background:#111;padding:4px 8px;transform:rotate(-3deg);width:fit-content;max-width:85%}
+[data-theme=ink] {--cut:2px;--finish:0 0 0 1px #514b3f}
+[data-theme=ink] .portrait {--cut:50% 50% 4px 4px}
+[data-theme=ink] .grid .record .chart-label {background:#8e3225}
+[data-theme=ink] .portrait .name {border-left:4px solid #c44330;padding-left:9px}
+[data-theme=hifi] {--cut:7px;--finish:0 0 0 3px #9f9e95,0 4px 0 2px #55534d}
+[data-theme=hifi] .grid .record .body {background:#21231f;border-top:2px solid #ccc9bb}
+[data-theme=hifi] .grid .record .a,[data-theme=hifi] .portrait .name span {color:#ffbd76}
+[data-theme=citypop] {--cut:22px;--finish:0 0 0 2px #1d2b55,3px 4px #1d2b55}
+[data-theme=citypop] .portrait {--cut:48% 48% 18px 18px}
+[data-theme=citypop] .record .t,[data-theme=citypop] .portrait .name {text-shadow:2px 2px #b04786;font-style:italic}
+[data-theme=riso] {--cut:2px;--finish:0 0 0 2px #0078bf,4px 4px #ff48b0}
+[data-theme=riso] .grid .record .body {background:#004d83;border-top:3px dotted #ff90bc}
+[data-theme=riso] .portrait .name {text-shadow:2px 1px #dc257e}
+[data-theme=glass] {--cut:24px;--finish:0 0 0 1px #ffffff5e,0 5px 10px #0003}
+[data-theme=glass] .grid .record .body {background:#15243088;backdrop-filter:blur(14px);border:1px solid #ffffff40;bottom:6px;left:6px;right:6px;border-radius:18px;padding:7px 8px}
+[data-theme=glass][data-lite] :is(.record .body,.kara-menu) {backdrop-filter:none}
+@media(prefers-reduced-motion:reduce){.record .art,.portrait .art{transition:none}}
+
+.grid.squares .card {margin:0}
+[data-theme=bauhaus] #rows .record .info {background:#153c9d;border-top:3px solid #ffcd36;padding-top:5px}
+[data-theme=riso] #rows .record .info {background:#004d83;border-top:3px dotted #ff90bc;padding-top:5px}
+[data-theme=hifi] #rows .record .info {background:#21231f;border-top:2px solid #ccc9bb;padding-top:5px}
+[data-theme=glass]:not([data-lite]) #rows .record .info {background:#15243077;backdrop-filter:blur(12px);padding-top:5px}
+[data-theme=brutal] .grid .record .add {background:white;color:black}
+.grid .record .chart-label {bottom:59px}
+.grid.one-row {padding:0 5px 6px}

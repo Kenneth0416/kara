@@ -21,7 +21,7 @@ fn main() {
         "windows" => {
             // ASIO (the Yamaha Steinberg USB driver) is the low-latency path; WASAPI is the
             // fallback and is also used for external sources (loopback, VB-Cable).
-            b.define("__WINDOWS_ASIO__", None)
+            b.flag_if_supported("/utf-8").define("__WINDOWS_ASIO__", None)
                 .define("__WINDOWS_WASAPI__", None)
                 .define("NOMINMAX", None)
                 .define("_CRT_SECURE_NO_WARNINGS", None)

@@ -7,8 +7,13 @@
 </head>
 <body>
 <div id="bg"><div class="blob a"></div><div class="blob b"></div><div class="blob c"></div></div>
-<video id="video" muted playsinline preload="auto" hidden></video>
+<video id="video" class="movie" muted playsinline preload="auto" hidden></video>
+<video id="standby" class="movie" muted playsinline preload="auto" hidden></video>
 <div id="shade"></div>
+<aside id="phone-invite" hidden>
+  <div id="phone-qr" aria-hidden="true"></div>
+  <strong>掃碼點歌</strong>
+</aside>
 <div id="osd-title" class="osd" hidden><div class="tag">現在演唱</div><div class="t"></div><div class="a"></div><div class="s"></div></div>
 <div id="osd-next" class="osd" hidden></div>
 <div id="stage">

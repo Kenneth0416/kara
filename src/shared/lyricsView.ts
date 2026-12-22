@@ -16,6 +16,14 @@ export class LyricsView {
     root.innerHTML = '<div class="lyr-cur"></div><div class="lyr-next"></div>';
     this.cur = root.querySelector(".lyr-cur")!;
     this.next = root.querySelector(".lyr-next")!;
+    const refit = () => {
+      if (!root.isConnected) return;
+      this.shrink(this.cur);
+      this.shrink(this.next);
+    };
+    document.fonts.addEventListener("loadingdone", refit);
+    new MutationObserver(refit).observe(root, {subtree:true, attributes:true, attributeFilter:["lang"]});
+    new MutationObserver(refit).observe(document.documentElement, {attributes:true, attributeFilter:["data-theme"]});
   }
 
   setLyrics(lrc: Lrc | null) {

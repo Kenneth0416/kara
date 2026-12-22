@@ -20,7 +20,7 @@ body { font-family: var(--font-lyric); color: #fff; }
 .blob.b { background: var(--blob-b); right: -25vmax; bottom: -30vmax; animation: drift 31s ease-in-out infinite alternate-reverse; }
 .blob.c { background: var(--blob-c); left: 30vmax; top: 35vmax; width: 40vmax; height: 40vmax; opacity: .18; animation: drift 22s ease-in-out infinite alternate; }
 @keyframes drift { to { transform: translate(18vmax, 12vmax) scale(1.2); } }
-#video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.movie { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
 #shade { position: fixed; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,.6) 0%, transparent 26%, rgba(0,0,0,.15) 50%, rgba(0,0,0,.88) 100%); }
 
 #stage { position: fixed; left: 5vw; right: 5vw; bottom: 8vh; display: flex; flex-direction: column; align-items: center; }
@@ -44,3 +44,35 @@ body { font-family: var(--font-lyric); color: #fff; }
 #osd-next { right: 4vw; top: 5vh; font-size: 2.8vh; font-weight: 600; padding: 1.2vh 2.4vh; border-radius: 99px; background: rgba(0,0,0,.55); animation: fadein .4s ease; }
 #osd-next b { color: var(--osd-accent); margin-right: .6em; }
 @keyframes fadein { from { opacity: 0; transform: translateY(1.5vh); } }
+
+/* Original karaoke captions are already part of the image. */
+.ktv .movie:not([hidden]) ~ #shade { background:none; }
+.ktv .movie:not([hidden]) ~ #stage { display:none; }
+.ktv .movie:not([hidden]) ~ #osd-title { display:none; }
+.ktv #osd-next { top:4vh; bottom:auto; }
+
+/* Keep the QR quiet zone intact across all themes and reserve its corner for the entire song. */
+:root { --invite-size: 17vmin; }
+#phone-invite {
+  position: fixed; top: 3vh; right: 2.5vw; z-index: 2;
+  width: var(--invite-size); overflow: hidden; border-radius: 1.1vmin;
+  background: #fff; color: #131515; box-shadow: 0 .3vmin 1.4vmin #0006;
+  pointer-events: none; text-align: center;
+}
+#phone-qr svg { display: block; width: 100%; height: auto; }
+#phone-invite strong {
+  display: block; padding: .6vmin 0; font: 800 2vmin/1.25 var(--font-lyric);
+  letter-spacing: .12em; background: var(--tag-bg); color: var(--tag-ink);
+}
+#phone-invite:not([hidden]) ~ #osd-next {
+  right: calc(var(--invite-size) + 4vw); max-width: calc(92vw - var(--invite-size));
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#phone-invite:not([hidden]) ~ #osd-title {
+  max-width: calc(90vw - var(--invite-size)); overflow-wrap: anywhere;
+}
+
+#bili-player { position:fixed; inset:0; width:100%; height:100%; border:none; background:black; pointer-events:none; }
+#bili-player ~ #shade, #bili-player ~ #stage { display:none; }
+#bili-player ~ #osd-title { max-width:70vw; pointer-events:none; }
+#bili-player ~ #osd-title .t { font-size:4vh; }

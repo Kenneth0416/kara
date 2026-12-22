@@ -161,7 +161,7 @@ rust::Vec<DeviceInfo> Engine::list_devices(rust::Str api) {
   return out;
 }
 
-rust::String Engine::open(rust::Str api, uint32_t device_id, uint32_t sample_rate, uint32_t buffer_frames) {
+rust::String Engine::open(rust::Str api, uint32_t device_id, uint32_t sample_rate, uint32_t buffer_frames, bool output_only) {
   ensure_com();
   close();
   std::string want(api.data(), api.size());
@@ -187,8 +187,8 @@ rust::String Engine::open(rust::Str api, uint32_t device_id, uint32_t sample_rat
   RtAudio::StreamParameters in_p;
   in_p.deviceId = device_id;
   in_p.firstChannel = 0;
-  uint32_t in_avail = d.inputChannels;
-  if (in_avail == 0 && api_ == "wasapi") {
+  uint32_t in_avail = output_only ? 0 : d.inputChannels;
+  if (!output_only && in_avail == 0 && api_ == "wasapi") {
     const std::string hw = hardware_part(d.name);
     for (unsigned int id : rt_->getDeviceIds()) {
       RtAudio::DeviceInfo c = rt_->getDeviceInfo(id);
@@ -254,12 +254,14 @@ void Engine::close() {
 
 void Engine::swap_track(std::unique_ptr<Track> next) {
   playing_.store(false);
-  Track* old = track_.exchange(next.get(), std::memory_order_acq_rel);
-  pos_.store(0);
-  // Give the callback time to finish any block that still reads the old track.
-  if (old && open_) std::this_thread::sleep_for(std::chrono::milliseconds(30));
   std::lock_guard<std::mutex> lock(track_mutex_);
+  // Unpublish before checking readers. Sequential consistency pairs with the
+  // callback's increment-before-load: only the control thread ever waits.
+  track_.store(nullptr);
+  while (track_readers_.load() != 0) std::this_thread::yield();
+  pos_.store(0);
   owned_ = std::move(next);
+  track_.store(owned_.get());
 }
 
 rust::String Engine::load_wav(rust::Str path) {
@@ -298,6 +300,31 @@ rust::String Engine::load_pcm(rust::Slice<const float> data, uint32_t channels, 
   auto t = std::make_unique<Track>();
   t->data = resample_stereo(stereo, rate, sample_rate_);
   t->frames = static_cast<int64_t>(t->data.size() / 2);
+  swap_track(std::move(t));
+  return rust::String();
+}
+
+// Both tracks share one playhead. Decoding and resampling never run in the callback.
+rust::String Engine::load_dual(rust::Vec<float> first, rust::Vec<float> second, bool second_on) {
+  if (first.size() < 2 || second.size() < 2 || first.size() % 2 || second.size() % 2)
+    return rust::String("雙音軌資料不完整");
+  auto t = std::make_unique<Track>();
+  size_t len;
+  if (sample_rate_ == 48000) {
+    // Adopt Rust buffers directly, even when one stream has a shorter tail.
+    len = std::max(first.size(), second.size());
+    t->primary48 = std::move(first);
+    t->alternate48 = std::move(second);
+  } else {
+    t->data = resample_stereo(std::vector<float>(first.begin(), first.end()), 48000, sample_rate_);
+    t->alternate = resample_stereo(std::vector<float>(second.begin(), second.end()), 48000, sample_rate_);
+    len = std::max(t->data.size(), t->alternate.size());
+    t->data.resize(len);
+    t->alternate.resize(len);
+  }
+  t->frames = static_cast<int64_t>(len / 2);
+  t->blend = second_on ? 1.f : 0.f;
+  select_second(second_on);
   swap_track(std::move(t));
   return rust::String();
 }
@@ -405,19 +432,35 @@ int Engine::process(float* out, const float* in, unsigned int frames) {
     mix_live(out, frames, playing_.load(std::memory_order_relaxed) ? gain_.load(std::memory_order_relaxed) : 0.f);
   }
   // Backing track
-  Track* t = track_.load(std::memory_order_acquire);
+  track_readers_.fetch_add(1);
+  Track* t = track_.load();
   if (t && playing_.load(std::memory_order_relaxed) && !live_on_.load(std::memory_order_relaxed)) {
     int64_t pos = pos_.load(std::memory_order_relaxed);
     const float g = gain_.load(std::memory_order_relaxed);
     const int64_t n = std::min<int64_t>(frames, t->frames - pos);
+    const bool native = !t->primary48.empty();
+    const bool dual = native || !t->alternate.empty();
+    const float* first = native ? t->primary48.data() : t->data.data();
+    const float* second = native ? t->alternate48.data() : t->alternate.data();
+    const auto n1 = native ? t->primary48.size() : t->data.size();
+    const auto n2 = native ? t->alternate48.size() : t->alternate.size();
+    const float target = second_.load(std::memory_order_relaxed) ? 1.f : 0.f;
+    const float step = 1.f / (0.012f * sample_rate_);
     for (int64_t i = 0; i < n; ++i) {
-      out[i * 2] = t->data[(pos + i) * 2] * g;
-      out[i * 2 + 1] = t->data[(pos + i) * 2 + 1] * g;
+      if (dual) t->blend += std::clamp(target - t->blend, -step, step);
+      for (int ch = 0; ch < 2; ++ch) {
+        const auto j = (pos + i) * 2 + ch;
+        const float a = j < n1 ? first[j] : 0.f;
+        const float b = j < n2 ? second[j] : 0.f;
+        out[i * 2 + ch] = (dual ? a + (b - a) * t->blend : a) * g;
+      }
     }
     pos += std::max<int64_t>(n, 0);
     pos_.store(pos, std::memory_order_relaxed);
     if (pos >= t->frames) playing_.store(false, std::memory_order_relaxed);
   }
+
+  track_readers_.fetch_sub(1);
 
   // Mic levels (peak with decay)
   float block_peak = 0.f;

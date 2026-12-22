@@ -259,3 +259,14 @@ src/
 RtAudio（MIT 風格，`src-tauri/engine/third_party/rtaudio/LICENSE`）、Steinberg ASIO SDK 介面檔（`src-tauri/engine/third_party/rtaudio/asio/`，隨 RtAudio 6.0.1 附帶的版本；ASIO 是 Steinberg Media Technologies GmbH 的商標。Steinberg 對 ASIO SDK 有自己的授權條款，自用沒問題；如果之後要公開散佈 Kara，要先確認 ASIO SDK 的授權）、dr_wav（public domain / MIT-0）、symphonia（MPL-2.0，未修改，以套件形式使用）。
 
 選用的外部程式（使用者自己安裝，Kara 只是執行它們，不隨附）：shairport-sync（MIT）、demucs（MIT）與 PyTorch（BSD）、VB-Cable（VB-Audio 的捐贈軟體）。
+
+## KTV 內嵌雙音軌試用版
+
+啟動前設定 `KARA_MUSIC_DIR` 為歌曲根目錄，`KARA_FFMPEG` 為可信的 FFmpeg 完整路徑（需含 libx264）。若未指定則找 ffmpeg。無外接電視時可設定 `KARA_TV_PREVIEW=1`。Windows 編譯需 MSVC C++ 工具及 Rust，使用 `npm ci` 後執行 `npm run tauri -- build --no-bundle`。FFmpeg 需另外提供。
+
+- 讀取 MKV、MPG、MPEG。以「歌手-歌名-語言-分類」解析，支援搜尋「國語」或「粵語」。會略過帶有 BaiduPCS-Go 續傳標記的影片。下載新歌後重新掃描。
+- 在聲音設定選擇可用裝置並開啟。播放中的按鈕顯示目前模式。按「伴奏」或「原唱」切換。預設第 1 軌為原唱、第 2 軌為伴奏。若標記相反，在控制台按「對調」，程式會依歌曲路徑記住設定。單音軌不顯示切換按鈕。
+- 僅處理前兩條音軌，每首上限 15 分鐘。整首影片會先在系統暫存目錄轉成無聲 H.264 MP4，音訊另解碼至記憶體，載入時需等待。原始檔不會變動。播放時電視使用原畫面的歌詞，未另行辨識字幕。
+- 手機點歌需在可信任的同一區網使用。音訊與電視輸出需另做硬體測試。
+
+測試用 `npm test`、`cargo test --manifest-path src-tauri/Cargo.toml --lib`。若要測實際影片，設好 `KARA_FIXTURE` 指向本機雙音軌影片，另執行 `cargo test --manifest-path src-tauri/Cargo.toml --lib -- --ignored --test-threads=1`。單軌測試只跑 real_file 並設 KARA_SINGLE=1。

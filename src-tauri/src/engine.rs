@@ -48,10 +48,12 @@ pub mod ffi {
         fn apis(self: Pin<&mut Engine>) -> Vec<String>;
         fn system_api(self: Pin<&mut Engine>) -> String;
         fn list_devices(self: Pin<&mut Engine>, api: &str) -> Vec<DeviceInfo>;
-        fn open(self: Pin<&mut Engine>, api: &str, device_id: u32, sample_rate: u32, buffer_frames: u32) -> String;
+        fn open(self: Pin<&mut Engine>, api: &str, device_id: u32, sample_rate: u32, buffer_frames: u32, output_only: bool) -> String;
         fn close(self: Pin<&mut Engine>);
         fn control_panel(self: Pin<&mut Engine>) -> String;
         fn load_pcm(self: Pin<&mut Engine>, data: &[f32], channels: u32, rate: u32) -> String;
+        fn load_dual(self: Pin<&mut Engine>, first: Vec<f32>, second: Vec<f32>, second_on: bool) -> String;
+        fn select_second(self: Pin<&mut Engine>, on: bool);
         fn load_demo(self: Pin<&mut Engine>, variant: u32);
         fn play(self: Pin<&mut Engine>);
         fn pause(self: Pin<&mut Engine>);

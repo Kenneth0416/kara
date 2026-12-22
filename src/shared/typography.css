@@ -1,0 +1,42 @@
+@font-face {
+  font-family: "Kara Sans TC";
+  src: local("Noto Sans TC"), url("/type-v1/SansTC.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Kara Sans SC";
+  src: local("Noto Sans SC"), url("/type-v1/SansSC.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Kara Serif TC";
+  src: local("Noto Serif TC"), url("/type-v1/SerifTC.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Kara Serif SC";
+  src: local("Noto Serif SC"), url("/type-v1/SerifSC.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+/* Choose one family per label, including digits and Latin letters in that label. */
+:root {
+  --tc-face: "Kara Sans TC", sans-serif;
+  --sc-face: "Kara Sans SC", sans-serif;
+}
+:root:is([data-theme="ink"],[data-theme="riso"]) {
+  --tc-face: "Kara Serif TC", serif;
+  --sc-face: "Kara Serif SC", serif;
+}
+:root[data-theme] {
+  --font-body: var(--tc-face) !important;
+  --font-display: var(--tc-face) !important;
+  --font-lyric: var(--tc-face) !important;
+}
+:root body [lang="zh-Hans"] { font-family: var(--sc-face) !important; }
+:root body [lang="zh-Hant"] { font-family: var(--tc-face) !important; }
+.lyr-cur .w { font-family: inherit !important; }

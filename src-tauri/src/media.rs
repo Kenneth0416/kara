@@ -15,6 +15,8 @@ pub struct Pcm {
     pub data: Vec<f32>,
     pub channels: u32,
     pub rate: u32,
+    pub alternate: Vec<f32>,
+    pub video: Option<crate::ktv::Video>,
 }
 
 pub const AUDIO_EXT: &[&str] = &["wav", "mp3", "m4a", "aac", "mp4", "flac", "ogg"];
@@ -24,6 +26,9 @@ pub const IMAGE_EXT: &[&str] = &["jpg", "jpeg", "png", "webp"];
 
 /// `cancelled` is polled between packets so a skipped song stops decoding right away.
 pub fn decode(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Pcm, String> {
+    if has_ext(path, crate::ktv::EXT) {
+        return crate::ktv::decode(path, cancelled);
+    }
     let name = path.display().to_string();
     let file = File::open(path).map_err(|e| format!("打不開 {name}：{e}"))?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
@@ -79,7 +84,7 @@ pub fn decode(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Pcm, String> 
     if data.is_empty() || channels == 0 || rate == 0 {
         return Err(format!("{name} 沒有可播放的聲音"));
     }
-    Ok(Pcm { data, channels, rate })
+    Ok(Pcm { data, channels, rate, alternate: Vec::new(), video: None })
 }
 
 pub fn has_ext(p: &Path, list: &[&str]) -> bool {

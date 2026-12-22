@@ -2,6 +2,9 @@
 // and arrives with every state update, so the console, TV and phones always match.
 // Keep the id list in sync with THEMES in src-tauri/src/core.rs and the phone page.
 
+import "./typography.css";
+import "./typography.js";
+
 export interface ThemeInfo {
   id: string;
   name: string;
@@ -22,33 +25,6 @@ export const THEMES: ThemeInfo[] = [
   { id: "glass", name: "空間玻璃", en: "Spatial Glass", sw: ["#10161a", "#d0612e", "#1f7a80", "#5a2a55"] },
 ];
 
-// Web fonts per theme. Without internet the system fallbacks in the CSS take over
-// (PingFang / Songti / Kaiti on Mac, Microsoft JhengHei / PMingLiU / DFKai-SB on Windows).
-const FONTS: Record<string, string[]> = {
-  neon: ["Chiron+Sung+HK:wght@400;700;900", "Chiron+Hei+HK:wght@400;500;700", "Tilt+Neon"],
-  bauhaus: ["Jost:wght@400;600;800", "Noto+Sans+TC:wght@400;500;700;900"],
-  brutal: ["Archivo+Black", "JetBrains+Mono:wght@500;700", "Noto+Sans+TC:wght@400;500;700;900"],
-  ink: ["LXGW+WenKai+TC:wght@400;700", "Noto+Serif+TC:wght@400;700", "Cormorant+Garamond:ital,wght@1,500"],
-  hifi: ["Michroma", "Share+Tech+Mono", "Noto+Sans+TC:wght@400;500;700"],
-  citypop: ["Kanit:ital,wght@1,700;1,800", "Yellowtail", "Noto+Sans+TC:wght@400;500;700;900"],
-  riso: ["Noto+Serif+TC:wght@700;900", "Rubik+Mono+One", "Noto+Sans+TC:wght@400;500;700"],
-  glass: ["Manrope:wght@500;700;800", "Noto+Sans+TC:wght@400;500;700;800"],
-};
-
-const loaded = new Set<string>();
-
-function loadFonts(id: string) {
-  for (const fam of FONTS[id] ?? []) {
-    if (loaded.has(fam)) continue;
-    loaded.add(fam);
-    // One link per family so a single unavailable family can't block the others.
-    const l = document.createElement("link");
-    l.rel = "stylesheet";
-    l.href = `https://fonts.googleapis.com/css2?family=${fam}&display=swap`;
-    document.head.appendChild(l);
-  }
-}
-
 export function normalizeTheme(id: string | null | undefined): string {
   return THEMES.some((t) => t.id === id) ? id! : "lounge";
 }
@@ -59,7 +35,6 @@ export function applyTheme(id: string | null | undefined): string {
   const root = document.documentElement;
   if (root.dataset.theme !== t) {
     root.dataset.theme = t;
-    loadFonts(t);
     try { localStorage.setItem("kara.theme", t); } catch { /* ignore */ }
   }
   return t;
