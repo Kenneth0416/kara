@@ -274,54 +274,378 @@ li .art { width:58px; height:50px; }
 </style>
 <style>/*KARA_PICKER*/</style>
 <style>/*KARA_TYPE_CSS*/</style>
-</head>
+<style id='phone-compact'>
+#queue li{gap:8px;min-height:60px}
+#queue .acts{gap:6px}
+#queue .ib[data-pin]{width:64px;height:42px;border-radius:12px;color:var(--on-accent);background:var(--accent);font-size:14px;font-weight:700}
+#queue .ib[data-pin]:disabled{opacity:1;color:var(--text2);background:transparent}
+#queue .ib[data-del]{width:40px;height:42px;border-radius:12px}
+@media(max-width:380px){#queue .art{display:none}}
+/* A compact transport with independent seek and volume touch areas. */
+#now {
+  flex:none; display:grid; min-height:0; padding:9px 11px 10px;
+  grid-template-columns:minmax(0,42%) minmax(0,1fr) auto;
+  grid-template-areas:"title sub tag" "time vol vol" "controls controls controls";
+  gap:3px 10px; align-items:center; border-radius:var(--radius);
+}
+#now::after {background:linear-gradient(105deg,rgba(11,15,22,.87),rgba(11,15,22,.72))}
+:root[data-theme="ink"] #now::after {background:rgba(253,252,246,.92)}
+:root[data-theme="brutal"] #now::after {background:none}
+#now-title {grid-area:title;font-size:16px;line-height:22px;margin:0;min-width:0}
+#now-sub {grid-area:sub;min-width:0;font-size:12px}
+#now-tag {grid-area:tag;align-self:center;margin:0;padding:3px 7px;font-size:11px;white-space:nowrap}
+#now .seek {grid-area:time;margin:0;gap:5px;font-size:11px;min-width:0;color:inherit}
+#seek {height:34px;background:transparent;border-radius:0;display:flex;align-items:center}
+#seek::before {content:"";position:absolute;left:0;right:0;height:4px;border-radius:4px;background:currentColor;opacity:.25}
+#seek {position:relative}
+#seek i {position:relative;height:4px;border-radius:4px}
+#now .vol {grid-area:vol;margin:0!important;min-width:0;color:inherit;gap:5px;padding-left:6px}
+#now .vol svg {width:16px;height:16px}
+#now .vol span {white-space:nowrap}
+#gain {min-width:0;height:34px;cursor:pointer;box-shadow:none;border:0;accent-color:var(--accent)}
+#now .vol output {min-width:3.2em;font-size:12px;text-align:right;font-variant-numeric:tabular-nums}
+#now .ctrls {grid-area:controls;margin:0;display:flex;gap:7px}
+#now .ctrls .side {display:contents}
+#now .ctrls button {
+  display:flex;align-items:center;justify-content:center;gap:4px;flex:1 1 0;
+  width:auto;height:44px;min-width:0;white-space:nowrap;border-radius:var(--radius);
+  font-size:14px;font-weight:650;
+}
+#now .ctrls button:not(#vocal)::after {content:attr(aria-label)}
+#now #toggle[aria-label="播放"]::after {content:""}
+#now #vocal {order:4;padding:0!important;border-radius:var(--radius)!important;flex-grow:.85}
+#now #vocal[aria-pressed="true"] {background:var(--accent)!important;color:var(--on-accent)!important;border-color:transparent!important}
+#now .ctrls button:focus-visible,#gain:focus-visible {outline:2px solid currentColor;outline-offset:2px}
+@media(max-width:370px){
+  #now {padding:7px 8px;column-gap:6px;margin-inline:10px}
+  #now .vol svg {display:none}
+  #now .ctrls {gap:5px}
+  #now .ctrls button {font-size:13px;gap:2px}
+  #now .ctrls svg {width:16px;height:16px}
+  #now-tag {font-size:10px;padding-inline:4px}
+}
+@media(max-height:510px){
+  #now {padding-block:4px;row-gap:0;grid-template-areas:"title sub tag" "controls controls controls" "time vol vol"}
+  #now .ctrls button {height:36px}
+  #seek,#gain {height:28px}
+}
+/* Scoped to the phone catalogue. Leave transport, queue and upload controls alone. */
+#pane-songs > .row:first-child { align-items:center; margin-bottom:8px; gap:8px }
+#pane-songs #q { min-width:0; flex:1; height:46px; font-size:16px; padding:0 12px; border-radius:13px }
+#pane-songs #q:focus { border-color:var(--accent); outline:1px solid var(--accent) }
+#pane-songs #bili { flex:none; height:44px; padding:0 14px; border-radius:12px; background:var(--surface); margin:0; white-space:nowrap; font-size:14px }
+#pane-songs #chips, #pane-songs #group-tools {
+  display:flex; gap:5px; overflow-x:auto; padding:2px 1px 4px; margin:0 0 3px; scrollbar-width:none;
+  overscroll-behavior-x:contain; scroll-snap-type:x proximity;
+}
+#pane-songs #chips::-webkit-scrollbar, #pane-songs #group-tools::-webkit-scrollbar { display:none }
+#pane-songs #chips button { flex:1 0 auto; padding:0 7px; min-height:40px; font-size:14px; scroll-snap-align:start }
+#pane-songs #group-tools select { flex:1 0 99px; height:40px; padding:0 4px; scroll-snap-align:start }
+#pane-songs #filter-reset { flex:0 0 54px; height:40px; scroll-snap-align:end }
+#pane-songs #songs ul { gap:0 }
+#pane-songs #songs .song-line {
+  min-height:68px; padding:8px 0; gap:9px; cursor:pointer;
+  border-bottom:1px solid color-mix(in srgb, var(--text) 10%, transparent);
+}
+#pane-songs #songs .song-line .art { width:44px; height:44px; border-radius:9px }
+#pane-songs #songs .song-line .t { font-size:16px; line-height:1.35 }
+#pane-songs #songs .song-line .s { font-size:13px; line-height:1.3; margin-top:2px }
+#pane-songs #songs .song-line .chart-source { font-size:11px }
+#pane-songs #songs .acts { flex:none; gap:3px }
+#pane-songs #songs .ib { height:44px; width:44px; border-radius:12px; flex:none }
+#pane-songs #songs .ib[data-fav], #pane-songs #songs .ib.insert { background:transparent; box-shadow:none }
+#pane-songs #songs .ib.insert { font-size:13px; font-weight:600 }
+#pane-songs #songs .ib.add { width:58px; font-size:14px; font-weight:700; white-space:nowrap }
+#pane-songs #songs .ib.add svg { display:none }
+#pane-songs #songs .ib.add::after { content:"點歌" }
+#pane-songs #songs .song-line:active { background:var(--surface) }
+#pane-songs #songs .artists { grid-template-columns:repeat(auto-fill,minmax(min(138px,45%),1fr)); gap:9px }
+#pane-songs #songs .artist span { max-width:calc(100% - 24px); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+#pane-songs #moreRows { width:100%; min-height:46px; background:var(--surface); border-radius:12px; margin-top:10px; font-size:14px }
+#pane-songs :is(button,select):focus-visible { outline:2px solid var(--accent); outline-offset:-2px }
+@media(max-width:370px) {
+  #pane-songs #songs .song-line .art { display:none }
+  #pane-songs #songs .song-line { gap:4px }
+  #pane-songs #chips button { font-size:13px; padding:0 5px }
+}
+#pane-songs #songs ul#rows{display:flex;flex-direction:column;gap:0}
+#now::after{background:rgba(9,13,20,.86)}
+#now .vol button{font-weight:600}
+#now .vol #gain{background:transparent}
+#now #now-sub{font-size:13px}
+html,body{height:100dvh;overflow:hidden}
+.top{padding-block:calc(6px + env(safe-area-inset-top)) 6px}
+.tabs{padding-block:8px;gap:6px}
+.tabs button{min-height:42px;padding:7px 2px;font-size:14px}
+main{min-height:0;scroll-padding-top:56px}
+#pane-songs>.row:first-child{position:sticky;top:0;background:var(--bg);z-index:5;border-radius:13px}
+#pane-songs #group-tools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+#pane-songs #group-tools button{font-size:13px;padding:0 6px}
+#pane-songs .chart-source{display:none}
+#filter-open{flex:none;height:44px;padding-inline:10px;font-size:14px;background:var(--surface);border-radius:12px}
+#filter-open[aria-expanded=true],#filter-open.active{color:var(--accent);box-shadow:inset 0 0 0 1px currentColor}
+#now .vol{display:flex;align-items:center;gap:3px}
+#gain{width:100%;padding:0;min-width:30px;touch-action:pan-y}
+#now .vol output{min-width:32px;font-size:12px}
+#now .vol button{font-size:21px;flex:0 0 32px;height:36px;background:var(--surface);border-radius:10px;line-height:1}
+#now .vol span{display:none}#now .vol svg{display:block;flex:none;width:16px}@media(max-width:355px),(min-width:411px){#now .vol svg{display:none}}
+#now-title,#now-sub{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#now{grid-template-columns:minmax(0,35%) minmax(0,1fr) auto}
+#now .seek #t-dur{display:none}
+#now .ctrls .play svg{width:19px;height:19px}
+#now .vol:before{content:"音量";font-size:12px;white-space:nowrap}
+#now .ctrls button{touch-action:manipulation}
+#now .ctrls #skip{background:rgba(255,255,255,.15)}
+#now .ctrls #restart{background:rgba(255,255,255,.10)}
+@media(max-width:410px){#now .vol:before{content:none}}
+@media(max-width:355px){#now .vol button{flex-basis:27px}.brand span{display:none}#now{column-gap:4px}.top{gap:5px}}
+@media(max-height:500px){.top{display:none}#now{margin-top:3px}.tabs{padding-block:4px}.tabs button{min-height:34px}}</style><style>#pane-songs #source-switch {display:flex;gap:4px;padding:3px;background:var(--surface);border-radius:14px;margin:0 0 8px}
+#pane-songs #source-switch button {flex:1 1 0;min-width:0;height:42px;padding:0 6px;margin:0;border-radius:11px;background:transparent;color:var(--text2);font-size:15px;font-weight:700}
+#pane-songs #source-switch button[aria-pressed="true"] {background:var(--accent);color:var(--on-accent)}
+#pane-songs #source-switch + .row {display:flex;align-items:center;gap:8px;position:sticky;top:0;z-index:5;background:var(--bg);margin:0 0 6px;padding-block:3px}
+#pane-songs #bili-search,#pane-songs #bili-add {flex:none;min-height:44px;margin:0;padding:0 15px;border-radius:12px;font-size:15px;font-weight:700;background:var(--accent);color:var(--on-accent)}
+#pane-songs #online {background:none;border:0;box-shadow:none;padding:0;margin:0;max-height:none;overflow:visible}
+#online #online-tools {flex-wrap:wrap;gap:4px}
+#online #online-tools label,#online #online-tools button {min-height:44px;white-space:nowrap}
+#online #online-tools button {padding:0 10px;font-size:14px}
+#online #bili-query {font-size:13px;line-height:1.5;margin:5px 0;color:var(--text2)}
+#online #bili-query:empty,#online #bili-results:empty {display:none}
+#online #bili-results {max-height:none;height:auto;overflow:visible;margin:0 0 8px;overflow-wrap:anywhere}
+#online #bili-results ul {gap:0}
+#online #bili-results li {display:flex;align-items:center;gap:6px;min-height:66px;padding:9px 0;border-bottom:1px solid color-mix(in srgb,var(--text) 12%,transparent)}
+#online #bili-results .video-title {flex:1 1 0;min-width:0;padding:0 3px 0 0;color:var(--text);font-size:15px;font-weight:600;line-height:1.4;text-align:left;white-space:normal;overflow-wrap:anywhere}
+#online #bili-results :is(.video-front,.video-add) {flex:none;min-height:44px;min-width:44px;border-radius:12px;white-space:nowrap;font-size:14px;font-weight:700;padding:0 4px;color:var(--text2)}
+#online #bili-results .video-add {min-width:58px;background:var(--accent);color:var(--on-accent)}
+#online #bili-results .video-add.picked {background:var(--surface);color:var(--accent);box-shadow:inset 0 0 0 2px currentColor}
+#online #bili-link-row {align-items:center;gap:6px;margin-block:8px}
+#online #bili-link {min-width:0;font-size:16px;padding-inline:10px;height:44px}
+#online #bili-site {display:inline-flex;align-items:center;min-height:44px}
+@media(max-width:360px){
+ #online #online-tools button {font-size:13px;padding:0 7px}
+ #online #bili-results li {gap:3px}
+ #online #bili-results .video-title {font-size:14px}
+ #online #bili-results li .art {display:none}
+}
+
+#online #bili-front{min-height:44px;padding-inline:16px;border-radius:12px;background:var(--surface)}
+#online #bili-link-row button{flex:1}
+#pane-songs #source-switch button{height:36px}
+#pane-songs #source-switch{margin-bottom:4px}
+#online #bili-results .video-title{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+#online #bili-query{overflow-wrap:anywhere}
+</style><style>#pane-songs #songs .ib.add::after{content:none}
+#pane-songs #songs .ib.add,#online #bili-results .video-add{min-width:60px;width:auto;padding:0 6px}
+#pane-songs #songs .ib.add.reserved,#online #bili-results .video-add.reserved,#pane-songs #bili-add.reserved{background:var(--surface);color:var(--accent);box-shadow:inset 0 0 0 1px currentColor;font-size:13px;white-space:nowrap}
+#tab-queue.ack{box-shadow:inset 0 0 0 2px var(--accent)}
+#toast{z-index:30;pointer-events:none;max-width:94vw;bottom:calc(12px + env(safe-area-inset-bottom))}
+.tabs #bili{flex:1;margin:0;padding:7px 2px;font-size:14px;border-radius:var(--radius);color:var(--text2);background:var(--surface)}
+.tabs #bili.on{color:var(--on-accent);background:var(--accent)}
+.tabs #tab-queue{flex:1.23;white-space:nowrap}
+#now.idle{grid-template-columns:1fr auto;grid-template-areas:"title vol";min-height:50px}
+#now.idle :is(.ctrls,.seek,#now-sub,#now-tag){display:none}
+#now.idle #now-title{font-size:14px}
+#now.idle .vol{width:min(53vw,230px)}
+#pane-songs #songs #rows .artist .art .glyph{position:static;display:block;transform:translateY(-10%);font-size:26px;color:white}
+#pane-songs #songs #rows .artist{display:flex;align-items:center;text-align:left;gap:12px;aspect-ratio:auto;padding:6px 2px;background:none;border-radius:8px;box-shadow:none;min-height:68px;width:100%}
+#pane-songs #songs #rows .artist::after{display:none}
+#pane-songs #songs #rows .artist .art{width:50px;height:50px;position:relative;inset:auto;border-radius:50%}
+#pane-songs #songs #rows .artist>span{position:static;text-align:left;max-width:none;min-width:0;color:var(--text);font-size:15px}
+#pane-songs #songs #rows .artist small{color:var(--text2);font-size:12px}
+#pane-songs #songs .artists{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 12px}
+#pane-songs #songs .song-line{min-height:62px;padding-block:6px}
+#pane-songs #songs .song-line .s{color:var(--text2)}
+#pane-songs #songs .song-line:has(.reserved){background:color-mix(in srgb,var(--accent) 5%,transparent)}
+#pane-songs #songs .song-line .acts{gap:1px}
+#queue li{border-bottom:1px solid color-mix(in srgb,var(--text) 12%,transparent)}
+#queue .s{color:var(--text2)}
+#queue .num{font-size:13px}
+#queue .ib[data-pin]:disabled{color:var(--accent)}
+#queue .empty{border:none}
+#pane-songs>.row:first-child{margin-bottom:5px;padding:2px 0}
+#pane-songs .row input::placeholder{color:var(--text2)}
+#pane-more .panel{padding:14px}
+#pane-more .panel p{line-height:1.55}
+#pane-more input[type=text],#name{font-size:16px}
+#edit{max-height:90dvh;overflow:auto}
+#edit .row{margin-bottom:0}
+#edit .btn{min-height:44px}
+#qcount{font-variant-numeric:tabular-nums}
+@media(max-width:355px){
+.tabs,main{padding-inline:10px}.tabs{gap:4px}
+#pane-songs #songs #rows .artist{gap:7px}
+#pane-songs #songs #rows .artist .art{width:38px;height:38px}
+#pane-songs #songs .song-line{min-height:57px}
+#pane-songs #songs .song-line .t{font-size:15px}
+#pane-songs #songs .song-line .s{font-size:12px}
+#pane-songs #chips button{padding-inline:6px}
+#now.idle .vol{width:49vw}
+}
+@media(max-height:600px){.top{padding-block:calc(2px + env(safe-area-inset-top)) 2px}.tabs{padding-block:5px}#now{padding-block:5px}}
+@media(max-height:440px){#now:not(.idle){grid-template-areas:"title vol vol" "controls controls controls";padding:3px 8px}#now:not(.idle) :is(.seek,#now-tag,#now-sub){display:none}}
+
+#local-submit{font-weight:700;flex:none;min-height:44px;padding-inline:14px;border-radius:12px;font-size:14px;background:var(--accent);color:var(--on-accent)}
+body{height:min(100dvh,var(--visible-h,100dvh))}
+body.typing .top,body.typing #now,body.typing .banner{display:none}
+body.typing .tabs{padding-block:4px}
+body.typing #edit{max-height:calc(var(--visible-h) - 12px)}
+body.typing #edit .row{position:sticky;bottom:0;background:var(--bg)}
+#edit input,#pane-more input[type=text]{scroll-margin-block:16px;min-width:0}
+#pick-text{overflow-wrap:anywhere}
+#pane-more .check{min-height:36px}
+#pane-more .check input{width:18px;height:18px}
+#q{scroll-margin-top:0}
+#pane-songs #chips{scroll-padding-inline:8px}
+#pane-songs #chips .on{scroll-snap-align:start}
+
+</style><style>
+@media(min-height:501px){
+ body:not(.typing) #toast{top:calc(3px + env(safe-area-inset-top));bottom:auto;padding:9px 16px;font-size:14px;line-height:20px;box-shadow:0 2px 10px #0004}
+}
+#pane-songs #songs .ib.insert:disabled,#online #bili-results .video-front:disabled{visibility:hidden}
+#pane-songs #songs .song-line .t{font-size:16px}
+#pane-songs #songs .song-line .ib.add.reserved{background:color-mix(in srgb,var(--bg) 82%,transparent)}
+#pane-songs #songs #rows .artist .art .glyph{transform:none;max-width:none;font-size:21px}
+#pane-songs .song-line .ib.add.waiting{opacity:.8}
+#pane-songs #songs .song-line .ib.add{min-height:44px}
+#pane-songs #songs .song-line .ib.add.reserved{white-space:nowrap}
+#now.idle #now-title{font-size:15px}
+#pane-more .panel .btn{min-height:44px}
+#tab-queue.ack{background:var(--accent);color:var(--on-accent)}
+#q::-webkit-search-cancel-button{min-width:18px;min-height:18px}
+#pane-songs .empty .back{min-height:44px}
+</style><style>
+#pane-songs #songs #rows .artist .art{background-color:var(--surface2)}
+#pane-songs #songs #rows .artist .art img{display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:4}
+body:has(#toast:not([hidden])) .top .conn{visibility:hidden}
+@media(max-width:355px){body:has(#toast:not([hidden])) .top #profile{visibility:hidden} body:not(.typing) #toast{padding:6px 12px;top:calc(4px + env(safe-area-inset-top))}}
+</style><style>
+#tab-more{width:100%;min-height:44px;margin-top:12px;border-top:1px solid var(--surface2);padding:12px 0 0;font-size:14px;color:var(--text2)}
+.tabs #tab-queue{flex:1}
+#more-back{min-height:44px;margin:0}
+</style><style>#nav-back {min-width:64px;min-height:40px;padding:0 10px;background:var(--surface);color:var(--accent);font-size:16px;border-radius:12px;font-weight:700}
+#nav-back:not([hidden]) + .brand {display:none}
+#menu-shield {position:fixed;inset:0;z-index:9999;background:#0002}
+.with-rail #chips [data-view=artists]{display:none}
+@media(max-height:500px){.top:has(#nav-back:not([hidden])){display:flex;padding-block:0}}
+</style><style>/* Keep the right-hand catalogue scrolling on the original main scroller. */
+#catalog-body { min-width:0 }
+#pane-songs #catalog-body > .row:first-child {display:flex;align-items:center;gap:8px;position:sticky;top:0;background:var(--bg);z-index:5;border-radius:13px;margin-bottom:5px;padding:2px 0}
+#pane-songs.with-rail {display:grid;grid-template-columns:clamp(185px,30vw,316px) minmax(0,1fr);column-gap:clamp(12px,2vw,28px);align-items:start}
+#artist-rail {position:sticky;top:0;display:flex;flex-direction:column;gap:8px;min-width:0;box-sizing:border-box;height:calc(var(--rail-height,65vh) - 8px - env(safe-area-inset-bottom));padding:2px 12px 0 0;border-right:1px solid color-mix(in srgb,var(--text) 14%,transparent)}
+#artist-rail .rail-head {display:flex;align-items:baseline;justify-content:space-between;padding:2px 4px;gap:4px;font-size:18px}
+#artist-rail #rail-stat {color:var(--text2);font-size:12px}
+#rail-query {flex:none;width:100%;min-width:0;height:46px;padding:0 12px;font-size:16px;border-radius:13px}
+#rail-query:focus {outline:2px solid var(--accent);outline-offset:-2px}
+#artist-rail button {display:flex;align-items:center;text-align:left;min-height:44px;width:100%;gap:9px;padding:7px 9px;border-radius:12px;font-size:15px;color:var(--text);font-weight:600}
+#artist-rail .rail-all {flex:none;background:var(--surface);justify-content:center}
+#rail-scroll {min-height:0;flex:1;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;touch-action:pan-y pinch-zoom}
+#artist-rail .art {display:grid;position:relative;width:42px;height:42px;border-radius:50%;background-color:var(--surface2);overflow:hidden}
+#artist-rail .art img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#artist-rail .rail-name {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#artist-rail small {display:block;font-size:12px;color:var(--text2);font-weight:400}
+#artist-rail button[aria-pressed=true] {background:var(--accent);color:var(--on-accent)}
+#artist-rail button[aria-pressed=true] small {color:inherit}
+#artist-rail #rail-more {justify-content:center;color:var(--accent);font-size:14px}
+#artist-rail #rail-more:disabled {color:var(--text2)}
+@media(max-width:740px){
+ #artist-rail {padding-right:8px}
+ #artist-rail button {gap:6px;padding-inline:5px;font-size:14px}
+ #artist-rail .art {width:34px;height:34px}
+ #pane-songs.with-rail #songs .song-line .art {display:none}
+}
+@media(max-height:690px){
+ #artist-rail .rail-head {display:none}
+ #artist-rail {gap:4px}
+ #artist-rail button {padding-block:4px}
+}
+@media(horizontal-viewport-segments:2){
+ #pane-songs.with-rail {grid-template-columns:calc(env(viewport-segment-right 0 0,50vw) - 16px) minmax(0,1fr);column-gap:calc(env(viewport-segment-left 1 0,50vw) - env(viewport-segment-right 0 0,50vw) + 12px)}
+ #pane-songs.with-rail #songs .song-line .art {display:none}
+}
+@media(vertical-viewport-segments:2){
+ body {max-height:env(viewport-segment-height 0 0,100dvh)}
+ body .top,body .banner {display:none}
+ body .tabs {padding-block:4px}
+ #now:not(.idle){grid-template-areas:"title vol vol" "controls controls controls";padding:3px 8px}
+ #now:not(.idle) :is(.seek,#now-tag,#now-sub){display:none}
+}
+#pane-songs #catalog-body>.row:first-child{border-radius:0}
+.artist-heading{display:inline-block;overflow-wrap:anywhere;margin:8px 0 10px;font-size:18px}
+#songs [data-back]{min-height:44px;margin-right:12px}
+.with-rail #songs [data-back]{display:none}
+@media(min-width:900px) and (max-height:500px){body:not(.typing) .top{display:flex;padding-block:0}}
+@media(horizontal-viewport-segments:2){
+ body{--seam:calc(env(viewport-segment-left 1 0,50vw) - env(viewport-segment-right 0 0,50vw) + 16px);--left:calc(env(viewport-segment-right 0 0,50vw) - 24px)}
+ body .tabs{display:grid;grid-template-columns:var(--left) var(--seam) 1fr 6px 1fr;gap:0}
+ .tabs #bili{grid-column:3}
+ .tabs #tab-queue{grid-column:5}
+ #now:not(.idle){grid-template-columns:calc(var(--left) - 12px) var(--seam) minmax(0,1fr) auto;column-gap:0;grid-template-areas:"title . sub tag" "time . vol vol" "controls controls controls controls"}
+ #now .ctrls button:nth-child(2){margin-right:calc(var(--seam) - 7px)}
+ #pane-songs:not(.with-rail),#pane-queue,#pane-more{width:var(--left);min-width:0}
+ #edit{max-width:var(--left);margin-left:12px}
+}
+@media(vertical-viewport-segments:2){
+ body{max-height:100dvh}
+ body:not(.typing) .top{display:flex}
+ body:not(.typing) #now:not(.idle){grid-template-areas:"title sub tag" "time vol vol" "controls controls controls";padding:10px}
+ body:not(.typing) #now:not(.idle) .seek{display:flex}
+ body:not(.typing) #now:not(.idle) :is(#now-tag,#now-sub){display:block}
+ body:not(.typing) main{position:fixed;inset:calc(env(viewport-segment-top 0 1,50vh) + 6px) 0 0}
+ body:not(.typing) .tabs{margin-top:auto;margin-bottom:calc(100dvh - env(viewport-segment-height 0 0,50vh))}
+}
+@media(horizontal-viewport-segments:2){
+ #now .ctrls button:nth-child(2){margin-right:calc(var(--seam) - 7px)!important}
+}
+</style></head>
 <body>
-<div id="blocked" class="blocked" hidden><b>請重新掃描 QR Code</b>這個連結少了房間代碼，請用手機相機掃描 電視或點歌台上的 QR Code。</div>
-<div id="app" hidden style="display:contents">
-  <header class="top">
+<div id="blocked" class="blocked" hidden><b>Kara 手機點歌</b><p id="room-help"></p><form id="room-form" style="max-width:320px;margin:20px auto"><input id="room-key" style="font-size:18px" autocapitalize="off" autocomplete="off" placeholder="房間碼" maxlength="80" required><button class="btn" style="margin-top:12px;width:100%">進入點歌</button></form></div>
+<div id="menu-shield" hidden></div><div id="app" hidden style="display:contents">
+  <header class="top"><button id="nav-back" hidden aria-label="返回上一頁">‹ 返回</button>
     <div class="brand"><svg viewBox="0 0 24 24"><path d="M3 10v4M7 6v12M11 3v18M15 7v10M19 10v4"/></svg><b>Kara</b><span>手機點歌</span></div>
     <div class="conn"><span class="dot" id="dot"></span><span id="conn">連線中…</span></div>
-    <button id="profile" aria-label="編輯暱稱和頭像"><span id="face"></span><span id="nickname"></span>✎</button>
+    <button id="profile" aria-label="個人資料、上傳歌曲與外部音源"><span id="face"></span><span id="nickname"></span>✎</button>
   </header>
   <dialog id="edit" aria-labelledby="profile-title">
     <form method="dialog" id="profile-form">
       <h3 id="profile-title">我的點歌資料</h3>
       <label for="name">暱稱</label>
-      <input id="name" maxlength="16" autocomplete="nickname" />
+      <input id="name" enterkeyhint="done" maxlength="16" autocomplete="nickname" />
       <div id="faces" role="group" aria-label="選擇頭像"></div>
       <p class="small">留空會用預設暱稱。修改後，從下一次點歌開始使用。</p>
       <div class="row"><button type="button" id="cancel" class="btn soft">取消</button><button class="btn">儲存</button></div>
     </form>
+    <button type="button" id="tab-more">上傳歌曲與外部音源　›</button>
   </dialog>
-  <section class="now" id="now">
+  <button class="btn" id="retry-room" hidden>連線中斷，請連上電腦的 Wi-Fi，點這裡重試</button><section class="now" id="now">
     <div class="art" id="now-art"></div>
     <span class="tag" id="now-tag">尚未開唱</span>
-    <div class="now-title" id="now-title">點一首，開始今天的演唱</div>
-    <div class="now-sub" id="now-sub">在下面選歌，按 ＋ 加入已點</div>
+    <div class="now-title" id="now-title">尚未開唱</div>
+    <div class="now-sub" id="now-sub">選好歌曲，按「點歌」加入隊列</div>
     <div class="seek"><span id="t-pos">0:00</span><div class="bar" id="seek"><i id="bar"></i></div><span id="t-dur">0:00</span></div>
     <div class="ctrls">
       <div class="side">
         <button hidden id="vocal" style="color:inherit;border:1px solid currentColor;border-radius:20px;padding:7px 10px;background:transparent;font-size:13px" aria-label="原唱模式">伴奏</button>
-        <button class="round" id="restart" aria-label="重唱"><svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 1 0 2-5"/><path d="M5 3v4h4"/></svg></button>
+        <button class="round" id="restart" aria-label="重播"><svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 1 0 2-5"/><path d="M5 3v4h4"/></svg></button>
       </div>
-      <button class="play" id="toggle" aria-label="播放／暫停"></button>
+      <button class="play" id="toggle" aria-label="播放"></button>
       <div class="side">
         <button class="round" id="skip" aria-label="切歌"><svg viewBox="0 0 24 24"><path d="M6 5l9 7-9 7z" class="fill"/><path d="M18 5v14"/></svg></button>
       </div>
     </div>
-    <label class="vol" style="margin-top:12px"><svg viewBox="0 0 24 24"><path d="M4 10h4l5-4v12l-5-4H4z" class="fill"/><path d="M17 9a4 4 0 0 1 0 6"/></svg><span style="font-size:12px">伴奏</span><input type="range" id="gain" min="0" max="100" value="80" style="flex:1;width:auto"/></label>
+    <div role="group" aria-label="伴奏音量" class="vol" style="margin-top:12px"><svg viewBox="0 0 24 24"><path d="M4 10h4l5-4v12l-5-4H4z" class="fill"/><path d="M17 9a4 4 0 0 1 0 6"/></svg><span style="font-size:12px">伴奏</span><button id="quieter" aria-label="降低伴奏音量">−</button><input type="range" aria-label="伴奏音量" id="gain" min="0" max="100" value="80" style="flex:1;width:auto"/><button id="louder" aria-label="提高伴奏音量">+</button><output id="gain-value" for="gain">—</output></div>
   </section>
   <div class="banner" id="ap-banner" hidden><span id="ap-banner-text">有人在用 AirPlay 播歌</span><button id="ap-banner-btn">插播</button></div>
   <nav class="tabs">
-    <button id="tab-songs" class="on">點歌</button>
+    <button id="tab-songs" class="on">曲庫</button><button id="bili" aria-pressed="false">B 站</button>
     <button id="tab-queue">已點 <span id="qcount"></span></button>
-    <button id="tab-more">加歌</button>
+
   </nav>
   <main>
-    <div id="pane-songs">
+    <div id="pane-songs"><aside id="artist-rail" hidden></aside><section id="catalog-body">
+      
       <div class="row">
-        <input id="q" placeholder="搜歌名或歌手" autocomplete="off" type="search" />
-        <button class="back" id="bili">B 站</button>
+        <input id="q" spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="search" aria-label="搜尋歌名或歌手" placeholder="搜歌名或歌手" autocomplete="off" type="search" />
+        <button id="local-submit" hidden>搜尋</button><button id="filter-open" aria-expanded="false" aria-controls="group-tools">篩選</button><button id="bili-search" hidden>搜尋</button>
       </div>
       <div class="panel" id="online" hidden>
         <div id="online-tools">
@@ -329,9 +653,9 @@ li .art { width:58px; height:50px; }
           <button id="bili-multi" hidden>多選</button>
           <button id="bili-submit" hidden>點播</button>
         </div>
-        <div id="bili-query"></div>
+        <div id="bili-query" role="status"></div>
         <div id="bili-results"></div>
-        <div class="row"><input id="bili-link" placeholder="貼上 B 站分享連結或 BV 號" /><button class="back" id="bili-add">點歌</button></div>
+        <div class="row" id="bili-link-row" hidden><button id="bili-front">插隊</button><button class="back" id="bili-add">點歌</button></div>
         <a id="bili-site" target="_blank" rel="noreferrer" style="color:var(--accent)">在 B 站開啟搜尋</a>
       </div>
       <div class="chips" id="chips">
@@ -341,21 +665,22 @@ li .art { width:58px; height:50px; }
         <button data-view="fav">收藏</button>
         <button data-view="new">新加入</button>
       </div>
-<div id="group-tools"><select id="filter-lang" aria-label="全部語言"><option value="">全部語言</option><option value="zh">國語</option><option value="yue">粵語</option></select>
+<div id="group-tools" hidden><select id="filter-lang" aria-label="全部語言"><option value="">全部語言</option><option value="zh">國語</option><option value="yue">粵語</option></select>
 <select id="filter-kind" aria-label="歌手分組"><option value="">歌手分組</option><option value="male">男歌手</option><option value="female">女歌手</option><option value="band">樂團組合</option><option value="duet">合作歌手</option><option value="other">未分類</option></select>
 <select id="filter-style" aria-label="全部風格"><option value="">全部風格</option><option value="love">情歌選唱</option><option value="duo">合唱對唱</option><option value="rock">搖滾選唱</option><option value="rnb">R&B 選唱</option><option value="dance">舞曲選唱</option><option value="folk">民謠選唱</option><option value="chinese">中國風</option><option value="rap">說唱</option><option value="film">影視歌曲</option><option value="live">現場版</option><option value="pop">其他流行</option></select>
 <select id="filter-era" aria-label="全部年代"><option value="">全部年代</option><option value="pre80">1980 前</option><option value="1980">80 年代</option><option value="1990">90 年代</option><option value="2000">00 年代</option><option value="2010">10 年代</option><option value="2020">20 年代</option><option value="undated">年代待考</option></select>
 <select id="filter-hot" aria-label="熱門優先"><option value="">熱門優先</option><option value="ktv">KTV 點播榜</option><option value="charts">有榜單紀錄</option><option value="unranked">暫無排名</option></select>
 <button id="filter-reset">重設</button></div>
-      <div id="songs"></div>
+      <div id="songs"></div></section>
     </div>
     <div id="pane-queue" hidden><ul id="queue"></ul></div>
     <div id="pane-more" hidden>
+      <button class="back" id="more-back">‹ 返回點歌</button>
       <div class="panel">
         <h3><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 15v4h14v-4"/></svg>上傳歌曲到歌庫</h3>
         <p>歌庫沒有的歌，從手機挑一個音訊檔傳上去。AI 會把原唱人聲去掉做成伴奏（要幾分鐘），之後每次都能唱。可以順便傳同名的 .lrc 歌詞。</p>
         <label class="pick" id="pick"><input type="file" id="file" accept="audio/*,.mp3,.m4a,.wav,.flac,.ogg,.lrc" multiple /><span id="pick-text">選擇音訊檔（可加 .lrc 歌詞）</span></label>
-        <div class="row"><input type="text" id="up-title" placeholder="歌名" maxlength="40" /><input type="text" id="up-artist" placeholder="歌手" maxlength="30" /></div>
+        <div class="row"><input type="text" id="up-title" enterkeyhint="next" aria-label="歌名" placeholder="歌名" maxlength="40" /><input type="text" id="up-artist" enterkeyhint="done" aria-label="歌手" placeholder="歌手" maxlength="30" /></div>
         <label class="check"><input type="checkbox" id="up-sep" checked /> 用 AI 去掉人聲做伴奏</label>
         <label class="check"><input type="checkbox" id="up-add" checked /> 傳完就點這首</label>
         <button class="btn" id="up-go" disabled>上傳</button>
@@ -387,12 +712,21 @@ li .art { width:58px; height:50px; }
     </div>
   </main>
 </div>
-<div class="toast" id="toast" hidden></div>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <script>
 (function () {
   var key = new URLSearchParams(location.search).get("k");
   var $ = function (id) { return document.getElementById(id); };
-  if (!key) { $("blocked").hidden = false; return; }
+  function enterRoom(msg){
+    $("blocked").hidden=false;$("app").hidden=true;
+    $("room-help").textContent=msg;
+    $("room-form").onsubmit=function(e){
+      e.preventDefault();var k=$("room-key").value.trim();
+      if(k)location.replace("/?k="+encodeURIComponent(k));
+    };
+  }
+  if(!key){enterRoom("輸入電腦「手機點歌」裡的房間碼，或用相機掃描電視上的新碼。");return;}
+
   $("app").hidden = false;
 
   var store = {
@@ -421,6 +755,10 @@ li .art { width:58px; height:50px; }
     var tc = getComputedStyle(root).getPropertyValue("--bg").trim();
     var m = document.querySelector('meta[name="theme-color"]'); if (m && tc) m.setAttribute("content", tc);
   }
+  function artistAvatar(a){
+    var fallback=art({id:"artist:"+a.name,title:a.name});
+    return a.cover ? fallback.replace("</div>",'<img alt="" loading="lazy" style="opacity:0" onload="this.style.opacity=1" onerror="this.remove()" src="/media/'+encodeURIComponent(a.cover)+'/cover?k='+K+'"></div>') : fallback;
+  }
   function hash(s) { var h = 2166136261; for (var i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; }
   function art(s) {
     if (!s) return '<div class="art"></div>';
@@ -436,23 +774,152 @@ li .art { width:58px; height:50px; }
     clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.hidden = true; }, 1800);
   }
 
+  // Keep quick taps idempotent until the shared queue confirms the song.
+  var pending=new Map(), places=new Map(), aliases=new Map();
+  function videoKey(link){
+    if(!link)return "";
+    var bv=link.match(/BV[A-Za-z0-9]{10}/);
+    if(!bv)return aliases.get(link)||link;
+    var part=link.match(/[?&]p=(\d+)/);
+    return "bili:"+bv[0]+":"+(part?Number(part[1]):1);
+  }
+  function labelAt(n){
+    return n===0?"播放中":n===1?"下一首":"第 "+n+" 首";
+  }
+  function updateLabels(){
+    function mark(button,front,id){
+      if(!button||!id)return;
+      var n=places.get(id), wait=pending.has(id);
+      var text=wait?"送出中":n!==undefined?labelAt(n):"";
+      button.classList.toggle("reserved",!!text);
+      button.classList.toggle("waiting",wait);
+      if(!picking||!button.classList.contains("video-add")||text){
+        button.textContent=text||"點歌";
+        button.setAttribute("aria-label",text||"點歌");
+      }
+      if(front){
+        front.disabled=wait||n===0||n===1;
+        front.textContent=n>1?"置頂":"插隊";
+        front.setAttribute("aria-label",n>1?"置頂到下一首":"插隊到下一首");
+      }
+    }
+    document.querySelectorAll("#songs [data-add]").forEach(function(b){
+      mark(b,b.parentNode.querySelector("[data-front]"),b.dataset.add);
+    });
+    document.querySelectorAll("#bili-results .video-add").forEach(function(b){
+      var row=onlineRows[Number(b.dataset.video)];
+      if(row)mark(b,b.parentNode.querySelector(".video-front"),videoKey(row[0]));
+    });
+    if(onlineLink)mark($("bili-add"),$("bili-front"),videoKey(onlineLink));
+  }
+  function release(id){
+    clearTimeout(pending.get(id));pending.delete(id);
+  }
+  function reflectQueue(s){
+    places.clear();
+    if(s.now&&s.now.song)places.set(s.now.song.id,0);
+    s.queue.forEach(function(item,i){if(item.song&&!places.has(item.song.id))places.set(item.song.id,i+1);});
+    var confirmed=[];
+    pending.forEach(function(_,id){
+      if(places.has(id)){release(id);confirmed.push(places.get(id));}
+    });
+    if(confirmed.length){
+      toast(confirmed.length>1?"已加入 "+confirmed.length+" 首":"已點歌 · "+labelAt(confirmed[0]));
+      $("tab-queue").classList.add("ack");
+      setTimeout(function(){$("tab-queue").classList.remove("ack");},1100);
+    }
+    if(picking){
+      picks=picks.filter(function(i){return !places.has(videoKey(onlineRows[i][0]));});
+      paintPicks();
+    }else updateLabels();
+  }
+  function occupied(id,front){
+    if(pending.has(id)){toast("已送出，正在確認");return true;}
+    var n=places.get(id);
+    if(n===undefined)return false;
+    if(front&&n>1){
+      if(send({cmd:"move",qid:state.queue[n-1].qid,delta:-1000}))toast("已送出置頂");
+    }else toast(n===0?"這首正在播放":n===1?"已經是下一首":"已在隊列 · "+labelAt(n));
+    return true;
+  }
+  function requestSong(cmd){
+    var ids=[];
+    if(cmd.cmd==="add_bili_batch"){
+      var unique=new Set();
+      cmd.items=cmd.items.filter(function(row){
+        var id=videoKey(row[0]);
+        if(unique.has(id)||places.has(id)||pending.has(id))return false;
+        unique.add(id);ids.push(id);return true;
+      });
+      if(!ids.length){toast("所選歌曲都已點過");return false;}
+    }else{
+      var id=cmd.song_id||videoKey(cmd.link);
+      if(occupied(id,cmd.front))return false;
+      ids.push(id);
+    }
+    if(!send(cmd))return false;
+    ids.forEach(function(id){
+      pending.set(id,setTimeout(function(){
+        release(id);updateLabels();toast("尚未確認，請查看已點列表");
+      },12000));
+    });
+    updateLabels();toast(ids.length>1?"正在加入 "+ids.length+" 首":"正在確認點歌…");return true;
+  }
+
+
+  var reconnectTimer=0, lastSeen=0, confirmed=false, invalid=false, lost=false;
   function connect() {
+    if(invalid)return;
+    clearTimeout(reconnectTimer);
+    if(ws){ws.onclose=null;ws.onmessage=null;ws.close();}
     var proto = location.protocol === "https:" ? "wss://" : "ws://";
-    ws = new WebSocket(proto + location.host + "/ws?k=" + K);
-    ws.onopen = function () { retry = 500; $("dot").classList.add("on"); $("conn").textContent = "已連線"; };
-    ws.onclose = function () {
+    var socket=ws=new WebSocket(proto + location.host + "/ws?k=" + K);
+    confirmed=false;lastSeen=Date.now();
+    socket.onclose = function () {
+      if(socket!==ws||invalid)return;
+      confirmed=false;lost=true;
       $("dot").classList.remove("on"); $("conn").textContent = "重新連線中…";
-      setTimeout(connect, retry); retry = Math.min(retry * 2, 5000);
+      reconnectTimer=setTimeout(connect,retry);retry=Math.min(retry*2,4500);
+      if(retry>=4000)$("retry-room").hidden=false;
     };
-    ws.onmessage = function (e) {
+    socket.onmessage = function (e) {
+      if(socket!==ws||invalid)return;
+      lastSeen=Date.now();
       var m = JSON.parse(e.data);
-      if (m.type === "state") renderState(m);
+      if(m.type==="state"){
+        if(!confirmed){
+          confirmed=true;retry=500;$("retry-room").hidden=true;
+          $("dot").classList.add("on");$("conn").textContent="已連線";
+          if(lost&&!biliMode&&$("retry-list"))loadSongs();
+          lost=false;
+        }
+        renderState(m);
+      }
+
       else if (m.type === "tick") { m.at = performance.now(); tick = m; }
-      else if (m.type === "error") toast(m.message);
+      else if(m.type==="resolved"){aliases.set(m.link,m.song_id);if(pending.has(m.link)){release(m.link);pending.set(m.song_id,setTimeout(function(){release(m.song_id);updateLabels()},12000));}updateLabels();}
+      else if(m.type==="duplicate"||m.type==="error"){if(m.song_id)release(m.song_id);else if(m.type==="error")pending.forEach(function(_,id){release(id)});updateLabels();toast(m.message);}
     };
   }
+  function recover(){
+    if(invalid||document.hidden)return;
+    if(!ws||ws.readyState>=2||Date.now()-lastSeen>8000){
+      lost=true;$("conn").textContent="正在重連…";$("dot").classList.remove("on");
+      connect();
+    }
+  }
+  $("retry-room").onclick=function(){location.reload()};
+  window.addEventListener("online",recover);
+  window.addEventListener("pageshow",recover);
+  document.addEventListener("visibilitychange",recover);
+  setInterval(function(){
+    if(!document.hidden&&!invalid&&ws&&ws.readyState<2&&Date.now()-lastSeen>8000){
+      $("retry-room").hidden=false;recover();
+    }
+  },3000);
+
   function send(cmd) {
-    if (!ws || ws.readyState !== 1) { toast("還沒連上，請稍等"); return false; }
+    if (!confirmed || !ws || ws.readyState !== 1) { toast("還沒連上，請稍等"); return false; }
     if (cmd.cmd === "add" || cmd.cmd === "add_live" || cmd.cmd === "add_bili" || cmd.cmd === "add_bili_batch") {
       cmd.singer = nickname;
       cmd.guest = { id: guestId, avatar: avatar };
@@ -460,7 +927,7 @@ li .art { width:58px; height:50px; }
     ws.send(JSON.stringify(cmd)); return true;
   }
   function api(path) {
-    return fetch(path + (path.indexOf("?") < 0 ? "?" : "&") + "k=" + K).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
+    return fetch(path + (path.indexOf("?") < 0 ? "?" : "&") + "k=" + K,{signal:window.AbortSignal?.timeout?.(path.startsWith("/api/bili")?20000:9000)}).then(function (r) { if(r.status===403){invalid=true;clearTimeout(reconnectTimer);ws?.close();enterRoom("房間碼已更新，請重掃電視上的碼。");} if (!r.ok) throw new Error(r.status); return r.json(); });
   }
 
   // ---- songs ----
@@ -469,79 +936,115 @@ li .art { width:58px; height:50px; }
     var rect=this.getBoundingClientRect();
     send({cmd:"seek",seconds:tick.duration*Math.min(1,Math.max(0,(e.clientX-rect.left)/rect.width))});
   };
-  var onlineSeq=0, onlineRows=[], picks=[], picking=false;
+  var onlineSeq=0, onlineRows=[], picks=[], picking=false, biliMode=false;
+  var recentSearch=new Map(), activeQuery="", onlineLink="";
   $("bili-ktv").checked=store.get("kara.bili.ktv")!=="0";
   $("bili-ktv").onchange=function(){
-    store.set("kara.bili.ktv",this.checked?"1":"0");
-    openBili();
+    store.set("kara.bili.ktv",this.checked?"1":"0"); runSearch();
   };
   function paintPicks(){
-    var box=$("bili-results"), top=box.scrollTop;
     $("bili-multi").hidden=!onlineRows.length;
     $("bili-multi").textContent=picking?"取消":"多選";
     $("bili-submit").hidden=!picking;
     $("bili-submit").disabled=!picks.length;
     $("bili-submit").textContent="點播 "+picks.length+" 首";
-    box.innerHTML="<ul>"+onlineRows.map(function(row,i){
+    $("bili-results").innerHTML="<ul>"+onlineRows.map(function(row,i){
       var n=picks.indexOf(i)+1;
-      return '<li><button style="text-align:left;flex:1;padding:10px 0" data-video="'+i+'">'+esc(row[1])+'</button><button class="ib add '+(n?'picked':'')+'" data-video="'+i+'">'+(n||ICON.plus)+'</button></li>';
-    }).join("")+"</ul>";
-    box.scrollTop=top;
+      return '<li><button class="video-title" data-video="'+i+'">'+esc(row[1])+'</button>'+
+        (picking?'':'<button class="video-front" data-front-video="'+i+'">插隊</button>')+
+        '<button class="video-add '+(n?'picked':'')+'" data-video="'+i+'">'+(picking?(n||"選取"):"點歌")+'</button></li>';
+    }).join("")+"</ul>";updateLabels();
   }
-  $("bili-multi").onclick=function(){picking=!picking;picks=[];paintPicks();};
+  $("bili-multi").onclick=function(){if(picking&&navLayer==="multi"){backOne();return;}visit(()=>{picking=!picking;picks=[];paintPicks();},"multi");};
   $("bili-submit").onclick=function(){
-    if(!picking || !picks.length)return;
-    if(send({cmd:"add_bili_batch",items:picks.map(function(i){return onlineRows[i];})})){
-      toast("已送出 "+picks.length+" 首");picking=false;picks=[];paintPicks();$("online").hidden=true;
+    if(picking && picks.length && requestSong({cmd:"add_bili_batch",items:picks.map(function(i){return onlineRows[i];})})){
+      toast("已送出 "+picks.length+" 首");picking=false;picks=[];paintPicks();if(navLayer==="multi")backOne();
     }
   };
-  function searchOnline(q){
-    var seq=++onlineSeq, box=$("bili-results");
-    box.textContent="正在搜尋 B 站…";
-    api("/api/bili?q="+encodeURIComponent(q)).then(function(result){
-      if(seq!==onlineSeq)return;
-      onlineRows=result.items||[];
-      if(!onlineRows.length){box.textContent=result.error||"沒有找到影片";return;}
-      paintPicks();
-    }).catch(function(){if(seq===onlineSeq)box.textContent="搜尋失敗，請重試或貼上連結";});
-  }
   $("bili-results").onclick=function(e){
-    var b=e.target.closest("[data-video]");if(!b)return;
-    var index=+b.dataset.video, row=onlineRows[index];
-    if(row && picking){
+    var b=e.target.closest("[data-video],[data-front-video]");if(!b)return;
+    var front=b.hasAttribute("data-front-video"), index=Number(front?b.dataset.frontVideo:b.dataset.video), row=onlineRows[index];
+    if(!row)return;
+    if(picking){
+      if(occupied(videoKey(row[0]),false))return;
       var pos=picks.indexOf(index);
       if(pos<0)picks.push(index);else picks.splice(pos,1);
-      paintPicks();return;
+      paintPicks();navWrite(false);return;
     }
-    if(row && send({cmd:"add_bili",link:row[0],title:row[1],front:false})){
-      toast("已點 · "+row[1]); $("online").hidden=true;
-    }
+    requestSong({cmd:"add_bili",link:row[0],title:row[1],front:front});
   };
-  function openBili(){
-    var q=$("q").value.trim() || "伴奏";
-    ++onlineSeq;
-    picking=false;picks=[];onlineRows=[];paintPicks();
-    $("bili-query").textContent="";
-    $("online").hidden=false;
-    $("bili-site").href="https://search.bilibili.com/";
-    if (/^(BV[a-zA-Z0-9]{10}$|https:)/.test(q)) { $("bili-link").value=q; return; }
-    if($("bili-ktv").checked && !/ktv/i.test(q.normalize("NFKC"))) q+=" KTV";
-    $("bili-query").textContent="搜尋「"+q+"」";
-    $("bili-site").href="https://search.bilibili.com/video?keyword="+encodeURIComponent(q);
-    searchOnline(q);
+  function asLink(q){
+    var m=q.match(/https:\/\/(?:(?:www\.|m\.)?bilibili\.com\/(?:zh-Hans\/|zh-Hant\/|en\/)?video\/BV[a-zA-Z0-9]{10}\/?(?:\?[^\s]*)?|b23\.tv\/[a-zA-Z0-9]{4,24})/);
+    return m?m[0]:(/^BV[a-zA-Z0-9]{10}$/.test(q)?q:"");
   }
-  $("bili").onclick=function(){if($("online").hidden) openBili();else $("online").hidden=true;};
-  $("bili-add").onclick=function(){
-    var link=$("bili-link").value.trim();
-    if(!link)return;
-    var name=(link.match(/【([^】]+)】/)||[])[1] || $("q").value.trim();
-    if(send({cmd:"add_bili",link:link,title:/^https:/.test(name)?"":name,front:false})){
-      $("bili-link").value="";toast("已送出點歌");
-    }
-  };
+  function prepareOnline(){
+    ++onlineSeq;activeQuery="";picking=false;picks=[];onlineRows=[];paintPicks();
+    var q=$("q").value.trim();
+    onlineLink=asLink(q);
+    $("bili-link-row").hidden=!onlineLink;updateLabels();
+    $("online-tools").hidden=!!onlineLink;
+    $("bili-site").hidden=true;
+    $("bili-search").hidden=!!onlineLink;
+    $("bili-search").disabled=!q;
+    $("bili-query").textContent=onlineLink?"已識別 B 站影片，請選擇播放順序":q?"按搜尋或鍵盤上的搜尋鍵":"輸入歌名、歌手，或直接貼上 B 站分享連結、BV 號";
+    document.querySelector("main").scrollTop=0;
+  }
+  async function runSearch(){
+    var q=$("q").value.trim();
+    if(!biliMode || !q || onlineLink)return;
+    if($("bili-ktv").checked && !/ktv|伴奏|原唱|純音樂|纯音乐|演唱會|演唱会|\blive\b|\bmv\b/i.test(q.normalize("NFKC"))) q+=" KTV";
+    if(activeQuery===q)return;
+    prepareOnline();activeQuery=q;lastSearchEdit=false;
+    var seq=onlineSeq;
+    $("q").blur();
+    $("bili-search").disabled=true;
+    $("bili-query").textContent="正在搜尋「"+q+"」…";
+    $("bili-site").href="https://search.bilibili.com/video?keyword="+encodeURIComponent(q);
+    $("bili-site").hidden=false;
+    try{
+      var cached=recentSearch.get(q);
+      var result=cached && Date.now()-cached.at<120000 ? cached.data : await api("/api/bili?q="+encodeURIComponent(q));
+      if(seq!==onlineSeq)return;
+      onlineRows=result.items||[];
+      if(onlineRows.length){
+        if(recentSearch.size>=12)recentSearch.delete(recentSearch.keys().next().value);
+        recentSearch.set(q,{at:Date.now(),data:result});
+        $("bili-query").textContent="「"+q+"」 · "+onlineRows.length+" 個結果";
+        paintPicks();
+      }else $("bili-query").textContent=result.error||"沒有找到影片，請換關鍵字或關閉自動加 KTV";
+    }catch{if(seq===onlineSeq)$("bili-query").textContent="搜尋失敗，請重試或直接貼上 B 站連結";}
+    finally{if(seq===onlineSeq){activeQuery="";$("bili-search").disabled=false;navWrite(false);}}
+  }
+  function setSource(online){
+    clearTimeout(searchTimer);++requestSeq;++onlineSeq;
+    dismiss();if(!online&&asLink($("q").value.trim()))$("q").value=lastLocal;
+    biliMode=online;localButtons();
+    $("bili").setAttribute("aria-pressed",String(online));
+    tab("songs");
+    $("online").hidden=!online;
+    $("chips").hidden=$("songs").hidden=online;
+    $("filter-open").hidden=$("group-tools").hidden=online;
+    $("bili-search").hidden=!online;
+    $("q").placeholder=online?"歌名、歌手、BV 號或連結":"搜歌名或歌手";
+    $("q").setAttribute("aria-label",$("q").placeholder);
+    if(online){prepareOnline();if($("q").value.trim())runSearch();}
+    else loadSongs();
+  }
+  function openBili(){visit(()=>setSource(true));}
+  $("bili").onclick=function(){navTab("bili");};
+  
+  $("bili-search").onclick=function(){dismiss();runSearch();};
+  function submitLink(front){
+    if(!onlineLink)return;
+    var name=($("q").value.match(/【([^】]+)】/)||[])[1]||"";
+    requestSong({cmd:"add_bili",link:onlineLink,title:name,front:front});
+  }
+  $("bili-add").onclick=function(){submitLink(false);};
+  $("bili-front").onclick=function(){submitLink(true);};
+
   var searchTimer = 0;
   function songRow(s) {
-    return '<li class="record">' + art(s) + '<div class="info"><div class="t">' + esc(s.title) + '</div><div class="s">' +
+    return '<li class="song-line">' + art(s) + '<div class="info"><div class="t">' + esc(s.title) + '</div><div class="s">' +
       (s.format === "ultrastar" ? '<span class="tagl">歌譜 · </span>' : "") + (s.language ? esc(s.language) + " · " : "") + esc(s.artist || "未知歌手") + '</div>' + (s.rank?'<div class="s chart-source">'+esc(s.rank)+'</div>':'')+'</div>' +
       '<div class="acts"><button class="ib' + (s.fav ? " on" : "") + '" data-fav="' + s.id + '" aria-label="收藏">' + ICON.heart + '</button>' +
       '<button class="ib insert" data-front="' + s.id + '" data-title="' + esc(s.title) + '" aria-label="插隊到下一首">插隊</button>' +
@@ -559,43 +1062,115 @@ li .art { width:58px; height:50px; }
     document.dispatchEvent(new Event("kara-sync"));
     loadSongs();
   };
+  $("filter-open").onclick=function(){
+    if(!$("group-tools").hidden&&navLayer==="filters"){closeFilters();return;}
+    visit(()=>{var open=$("group-tools").hidden;$("group-tools").hidden=!open;this.setAttribute("aria-expanded",String(open));},"filters");
+  };
   var requestSeq = 0;
-  function loadSongs() {
+  function loadSongs(options={}) {
+    if(biliMode)return;
+    localButtons();libraryDirty=false;lastLocal=qInput.value;
     var seq = ++requestSeq;
     var q = $("q").value.trim(), box = $("songs");
     var artists = view === "artists" && !q && !artist;
     var v = artist ? "artist" : (view === "artists" ? "all" : view);
     var url = artists ? "/api/artists?" : "/api/library?q=" + encodeURIComponent(q) + "&view=" + v + "&artist=" + encodeURIComponent(artist) + "&";
     var grouped=(view==="all" || view==="artists")&&!q;
-    $("group-tools").hidden=!grouped;
+    $("filter-open").hidden=!grouped;
+    $("filter-open").classList.toggle("active",!!filters());
+    $("group-tools").hidden=!grouped||$("filter-open").getAttribute("aria-expanded")!=="true";
+    var restore=options.scroll||0, goal=options.count||48;loadedSongs=0;
+    if(currentPane==="songs"&&!restore)mainPane.scrollTop=0;
     if(grouped)url+="filters="+encodeURIComponent(filters())+"&";
     function more(offset) {
       api(url + "offset=" + offset + "&limit=48").then(function (page) {
         if (seq !== requestSeq) return;
+        var rawCount=page.items.length;loadedSongs=offset+rawCount;
+        page.items=page.items.filter(function(s){return !s.demo && !(artists && s.name==="Kara 示範");});
         if (!offset) {
-          var head = artist ? '<button class="back" data-back="1">‹ 全部歌手</button>' : "";
-          if (!page.total) {
+          var head = artist ? '<button class="back" data-back="1">‹ 歌手</button><b class="artist-heading">'+esc(artist)+'</b>' : "";
+          if (!page.total || !page.items.length) {
             box.innerHTML = head + '<div class="empty"><b>沒有符合的結果</b>' + (view === "fav" ? "按愛心收藏喜歡的歌" : (q ? '<button class="back" data-online="1">去 B 站搜</button>' : (grouped && filters()?"請重設或放寬篩選":"換個關鍵字試試"))) + '</div>';
             return;
           }
           box.innerHTML = head + (artists ? '<div id="rows" class="artists"></div>' : '<ul id="rows"></ul>') + '<button class="back" id="moreRows"></button>';
         }
         $("rows").insertAdjacentHTML("beforeend", page.items.map(artists ? function (a) {
-          return '<button class="artist portrait" data-artist="' + esc(a.name) + '">' + art(a.cover ? { id: a.cover, title: a.name, cover: true } : { id: "artist:" + a.name, title: a.name }) +
+          return '<button class="artist portrait" data-artist="' + esc(a.name) + '">' + artistAvatar(a) +
             '<span>' + esc(a.name) + '<small>' + a.count + ' 首</small></span></button>';
         } : songRow).join(""));
-        var next = offset + page.items.length, btn = $("moreRows");
+        updateLabels();var next = offset + rawCount, btn = $("moreRows");
         btn.hidden = next >= page.total || !page.items.length;
         btn.disabled = false;
         btn.textContent = "載入更多 · " + next + " / " + page.total;
-        btn.onclick = function () { btn.disabled = true; more(next); };
+        btn.onclick = function () { btn.disabled = true; more(view==="fav"?$("rows").childElementCount:next); };
+        if(next<goal&&!btn.hidden&&rawCount){more(next);return;}
+        if(currentPane==="songs"&&restore){mainPane.scrollTop=restore;restore=0;}
+        if(currentPane==="songs"&&navLayer!=="menu")navWrite(false);
       }).catch(function () { if (seq === requestSeq) offline(); });
     }
     more(0);
   }
-  function offline() { $("songs").innerHTML = '<div class="empty"><b>讀不到歌單</b>請確認手機和電腦在同一個 Wi-Fi</div>'; }
+  function offline() { $("songs").innerHTML = '<div class="empty"><b>無法載入歌單</b>請確認 Wi-Fi 連線<br><button class="back" id="retry-list">重新載入</button></div>'; $("retry-list").onclick=loadSongs; }
 
-  $("q").addEventListener("input", function () { $("online").hidden=true; clearTimeout(searchTimer); searchTimer = setTimeout(loadSongs, 120); });
+  var qInput=$("q"), composing=false, mainPane=document.querySelector("main");
+  var pageScroll={songs:0,queue:0,more:0,bili:0}, currentPane="songs",artistScroll=0,returnArtist=false,libraryDirty=false,lastLocal="";
+  function dismiss(){
+    var el=document.activeElement;
+    if(el && el.matches('input[type="text"],input[type="search"],#name,textarea'))el.blur();
+  }
+  function fitKeyboard(){
+    var active=document.activeElement;
+    var editing=active&&active.matches('#q,#name,#up-title,#up-artist');
+    var vv=window.visualViewport,h=vv?vv.height:window.innerHeight;
+    document.documentElement.style.setProperty("--visible-h",Math.round(h)+"px");
+    document.body.classList.toggle("typing",!!editing && h<540);
+    if(editing&&active!==qInput)requestAnimationFrame(function(){
+      if(active===document.activeElement)active.scrollIntoView({block:"nearest"});
+    });
+  }
+  if(window.visualViewport)visualViewport.addEventListener("resize",fitKeyboard);
+  window.addEventListener("resize",fitKeyboard);
+  document.addEventListener("focusin",fitKeyboard);
+  document.addEventListener("focusout",function(){setTimeout(fitKeyboard,0)});
+  document.addEventListener("click",function(e){
+    if(!e.target.closest("input,textarea,label,select,[contenteditable]"))dismiss();
+  },true);
+  mainPane.addEventListener("touchmove",function(){if(!composing && document.activeElement===qInput)dismiss();},{passive:true});
+  fitKeyboard();
+  function localButtons(){
+    var has=!!qInput.value.trim();
+    $("local-submit").hidden=biliMode||!has;
+    $("filter-open").hidden=biliMode||has||!(view==="all"||view==="artists");
+  }
+  function editQuery(){
+    clearTimeout(searchTimer);localButtons();
+    if(composing)return;
+    if(biliMode){prepareOnline();if(onlineLink)dismiss();navEdit();return;}
+    if(asLink(qInput.value.trim())){var pasted=qInput.value;qInput.value=lastLocal;dismiss();visit(()=>{qInput.value=pasted;setSource(true);});return;}
+    navEdit();
+    lastLocal=qInput.value;
+    ++requestSeq;
+    searchTimer=setTimeout(function(){searchTimer=0;if(currentPane==="songs")loadSongs();else libraryDirty=true;},180);
+  }
+  function submitQuery(){
+    if(composing)return;
+    dismiss();clearTimeout(searchTimer);searchTimer=0;
+    lastSearchEdit=false;if(biliMode)runSearch();else loadSongs();
+  }
+  qInput.addEventListener("compositionstart",function(){composing=true;clearTimeout(searchTimer);++requestSeq;});
+  qInput.addEventListener("compositionend",function(){composing=false;editQuery();});
+  qInput.addEventListener("input",function(e){if(!e.isComposing)editQuery();});
+  qInput.addEventListener("keydown",function(e){
+    if(e.key==="Enter"&&!composing&&!e.isComposing&&e.keyCode!==229){e.preventDefault();submitQuery();}
+    if(e.key==="Escape"&&!composing)dismiss();
+  });
+  $("local-submit").onclick=submitQuery;
+  $("up-title").onkeydown=function(e){if(e.key==="Enter"&&!e.isComposing&&e.keyCode!==229){e.preventDefault();$("up-artist").focus();}};
+  $("up-artist").onkeydown=function(e){if(e.key==="Enter"&&!e.isComposing&&e.keyCode!==229){e.preventDefault();dismiss();}};
+  $("name").onkeydown=function(e){if(e.key==="Enter"&&!e.isComposing&&e.keyCode!==229){e.preventDefault();$("profile-form").requestSubmit();}};
+  localButtons();
+
   // Remember the profile per browser, even if the room key changes.
   var faces = ["🐼","🐱","🦊","🐯","🐰","🐶","🐧","🐨","🐳","🦁","🐸","🐻"];
   var guestId = store.get("kara.guest");
@@ -621,7 +1196,8 @@ li .art { width:58px; height:50px; }
     }).join("");
   }
   showProfile();
-  $("profile").onclick = function () {
+  $("profile").onclick = function () {visit(showEdit,"profile");};
+  function showEdit() {
     $("name").placeholder = defaultName;
     $("name").value = nickname === defaultName ? "" : nickname;
     selectFace(avatar);
@@ -630,46 +1206,71 @@ li .art { width:58px; height:50px; }
   $("faces").onclick = function (e) {
     if (e.target.tagName === "BUTTON") selectFace(e.target.textContent);
   };
-  $("cancel").onclick = function () { $("edit").close(); };
-  $("profile-form").onsubmit = function () {
+  $("cancel").onclick=backOne;
+  $("edit").oncancel=function(e){e.preventDefault();backOne();};
+  $("profile-form").onsubmit = function (e) {
+    e.preventDefault();
     nickname = $("name").value.trim() || defaultName;
     avatar = selected;
     store.set("kara.name", nickname);
     store.set("kara.avatar", avatar);
-    showProfile();
+    showProfile();backOne();
   };
   $("chips").addEventListener("click", function (e) {
     var b = e.target.closest("button"); if (!b) return;
+    if(view===b.dataset.view&&!artist&&!qInput.value){mainPane.scrollTop=0;return;}
+    visit(()=>{
+    clearTimeout(searchTimer);searchTimer=0;
+    if(b.dataset.view==="artists"&&view!=="artists")qInput.value="";
     view = b.dataset.view; artist = "";
     Array.prototype.forEach.call($("chips").children, function (c) { c.classList.toggle("on", c === b); });
     loadSongs();
+    });
   });
   $("songs").addEventListener("click", function (e) {
-    var b = e.target.closest("button") || e.target.closest(".record")?.querySelector("[data-add]");
+    var b = e.target.closest("button") || e.target.closest(".song-line")?.querySelector("[data-add]");
     if (!b) return;
     if (b.dataset.online) { openBili(); return; }
-    if (b.dataset.artist) { artist = b.dataset.artist; loadSongs(); return; }
-    if (b.dataset.back) { artist = ""; loadSongs(); return; }
-    if (b.dataset.fav) { send({ cmd: "favorite", song_id: b.dataset.fav }); b.classList.toggle("on"); return; }
+    if (b.dataset.artist) { chooseArtist(b.dataset.artist);return; }
+    if (b.dataset.back) { if(navLayer==="artist-list-detail")backOne();else visit(()=>{artist="";view="artists";qInput.value="";loadSongs();});return; }
+    if (b.dataset.fav) {
+      if(send({cmd:"favorite",song_id:b.dataset.fav})){
+        var on=b.classList.toggle("on");b.setAttribute("aria-pressed",String(on));
+        toast(on?"已收藏":"已取消收藏");
+        if(!on&&view==="fav") { b.closest("li").remove(); if(!$("songs").querySelector("[data-add]"))loadSongs(); }
+      }
+      return;
+    }
     var id = b.dataset.add || b.dataset.front;
-    if (id && send({ cmd: "add", song_id: id, front: !!b.dataset.front }))
-      toast((b.dataset.front ? "已插隊：" : "已點：") + b.dataset.title);
+    if(id)requestSong({cmd:"add",song_id:id,front:!!b.dataset.front});
+
   });
 
   // ---- add songs: upload / AirPlay / external source ----
   var files = [];
+  var uploading=false, lyricRetry=null;
+  function lockUpload(){
+    $("file").disabled=uploading;
+    $("pick").setAttribute("aria-disabled",String(uploading));
+    ["up-title","up-artist","up-sep","up-add"].forEach(function(id){$(id).disabled=uploading||!!lyricRetry;});
+    $("up-go").disabled=uploading||!files.some(function(f){return !/\.lrc$/i.test(f.name);});
+    $("up-go").textContent=uploading?"上傳中…":lyricRetry?"只重試歌詞":"上傳";
+  }
   function splitName(n) {
     var st = n.replace(/\.[^.]+$/, "");
     var i = st.indexOf(" - ");
     return i > 0 ? { artist: st.slice(0, i).trim(), title: st.slice(i + 3).trim() } : { artist: "", title: st.trim() };
   }
   $("file").addEventListener("change", function () {
+    if(uploading || (!$("file").files.length && lyricRetry)) return;
+    lyricRetry=null;note("");
     files = Array.prototype.slice.call($("file").files || []);
     var audio = files.filter(function (f) { return !/\.lrc$/i.test(f.name); })[0];
     var lrc = files.filter(function (f) { return /\.lrc$/i.test(f.name); })[0];
     $("pick-text").textContent = audio ? audio.name + (lrc ? " ＋ 歌詞" : "") : "請選一個音訊檔";
     if (audio) { var g = splitName(audio.name); $("up-title").value = g.title; $("up-artist").value = g.artist; }
-    $("up-go").disabled = !audio;
+    if(files.length>Number(!!audio)+Number(!!lrc)){files=[];$("file").value="";$("pick-text").textContent="請只選一個音訊檔和一個可選的歌詞檔"; }
+    lockUpload();
   });
   function put(file, params, onProgress) {
     return new Promise(function (resolve, reject) {
@@ -682,31 +1283,56 @@ li .art { width:58px; height:50px; }
         if (x.status === 200) resolve(r); else reject(new Error(r.error || ("上傳失敗（" + x.status + "）")));
       };
       x.onerror = function () { reject(new Error("連線中斷，請確認還在同一個 Wi-Fi")); };
+      x.onabort = function(){reject(new Error("上傳中止"));};
+      x.ontimeout = function(){reject(new Error("連線逾時"));};
+      x.timeout=600000;
       x.send(file);
     });
   }
   function note(msg, warn) { var n = $("up-note"); n.hidden = !msg; n.textContent = msg || ""; n.className = "small" + (warn ? " state-warn" : ""); }
-  $("up-go").onclick = function () {
-    var audio = files.filter(function (f) { return !/\.lrc$/i.test(f.name); })[0];
-    var lrc = files.filter(function (f) { return /\.lrc$/i.test(f.name); })[0];
-    if (!audio) return;
-    $("up-go").disabled = true; $("up-prog").hidden = false; $("up-bar").style.width = "0"; note("上傳中…");
-    var title = $("up-title").value.trim(), artistName = $("up-artist").value.trim();
-    put(audio, { name: audio.name, title: title, artist: artistName }, function (p) { $("up-bar").style.width = (p * 100) + "%"; })
-      .then(function (r) {
-        return (lrc ? put(lrc, { name: lrc.name, stem: r.stem }) : Promise.resolve()).then(function () { return r; });
-      })
-      .then(function (r) {
-        if ($("up-sep").checked && r.song_id) send({ cmd: "separate", song_id: r.song_id });
-        if ($("up-add").checked && r.song_id) send({ cmd: "add", song_id: r.song_id, front: false });
-        note($("up-sep").checked ? "已加入歌庫。AI 去人聲在背景處理，完成前先播原曲。" : "已加入歌庫。");
-        toast("已上傳：" + (title || audio.name));
-        files = []; $("file").value = ""; $("pick-text").textContent = "選擇音訊檔（可加 .lrc 歌詞）";
-        $("up-title").value = ""; $("up-artist").value = "";
-      })
-      .catch(function (e) { note(e.message, true); $("up-go").disabled = false; })
-      .then(function () { $("up-prog").hidden = true; });
+  $("up-go").onclick = async function () {
+    if(uploading || $("up-go").disabled) return;
+    var job=lyricRetry || {
+      audio:files.find(function(f){return !/\.lrc$/i.test(f.name);}),
+      lrc:files.find(function(f){return /\.lrc$/i.test(f.name);}),
+      title:$("up-title").value.trim(), artist:$("up-artist").value.trim(),
+      sep:$("up-sep").checked, add:$("up-add").checked
+    };
+    if(!job.audio)return;
+    uploading=true;
+    lockUpload();
+    $("up-prog").hidden=false;
+    function progress(p){$("up-bar").style.width=(100*p)+"%";}
+    try {
+      if(!job.result){
+        progress(0);note("正在上傳音訊…");
+        job.result=await put(job.audio,{name:job.audio.name,title:job.title,artist:job.artist},progress);
+        libraryDirty=true;
+      }
+      if(job.lrc){
+        lyricRetry=job;
+        progress(0);note("音訊已加入歌庫，正在上傳歌詞…");
+        await put(job.lrc,{name:job.lrc.name,stem:job.result.stem},progress);
+        lyricRetry=null;libraryDirty=true;
+      }
+    } catch(e){
+      note((lyricRetry?"音訊已加入歌庫，歌詞未完成。可只重試歌詞，或改選新歌。":"")+e.message,true);
+      return;
+    } finally {
+      uploading=false;
+      $("up-prog").hidden=true;
+      lockUpload();
+    }
+    files=[];$("file").value="";$("pick-text").textContent="選擇音訊檔（可加 .lrc 歌詞）";
+    $("up-title").value="";$("up-artist").value="";
+    lockUpload();
+    var id=job.result.song_id;
+    var sepOk=job.sep && id && send({cmd:"separate",song_id:id});
+    var addOk=job.add && id && requestSong({cmd:"add",song_id:id,front:false});
+    note("已加入歌庫。"+(job.sep?(sepOk?"已送出去人聲要求。":"未送出去人聲要求。"):"")+(job.add&&!addOk?"未送出新的點歌要求，請查看已點清單。":""),!!((job.sep&&!sepOk)||(job.add&&!addOk)));
+    toast("已上傳："+(job.title||job.audio.name));
   };
+
   function addLive(source, now) {
     if (send({ cmd: "add_live", source: source, front: true })) {
       if (now && state && state.now) send({ cmd: "skip" });
@@ -776,9 +1402,9 @@ li .art { width:58px; height:50px; }
   function renderState(s) {
     if(s.load_error && (!state || state.load_error!==s.load_error))toast(s.load_error);
     var artChanged = state && state.art_revision !== s.art_revision;
-    if (artChanged && document.querySelector("main")?.scrollTop === 0 && !$("pane-songs").hidden) loadSongs();
+    if (artChanged && !composing && document.activeElement!==qInput && document.querySelector("main")?.scrollTop === 0 && !$("pane-songs").hidden) loadSongs();
     var prevNow = state && state.now ? state.now.qid : null;
-    state = s;
+    state = s;reflectQueue(s);
     var now = s.now;
     var song = now && now.song;
     applyTheme(s.theme, song);
@@ -786,26 +1412,33 @@ li .art { width:58px; height:50px; }
       $("now-art").outerHTML = art(song).replace('class="art"', 'class="art" id="now-art" data-set="1"');
     }
     $("now-tag").textContent = song ? (s.loading ? "準備中" : song.live ? (s.playing ? "臨時歌曲 · 直播中" : "臨時歌曲 · 已靜音") : (s.playing ? "正在演唱" : "已暫停")) : "尚未開唱";
-    $("now-title").textContent = song ? song.title : "點一首，開始今天的演唱";
-    $("now-sub").textContent = song ? (song.artist || "未知歌手") + " · " + now.avatar + " " + now.singer + " 點歌" : "在下面選歌，按 ＋ 加入已點";
-    $("vocal").hidden = !s.dual;
+    $("now-title").textContent = song ? song.title : "尚未開唱";
+    $("now-sub").textContent = song ? (song.artist || "未知歌手") + " · " + now.avatar + " " + now.singer + " 點歌" : "選好歌曲，按「點歌」加入隊列";
+    $("now").classList.toggle("idle",!now);$("vocal").hidden = !now||!s.dual;
     $("vocal").textContent = s.original ? "原唱" : "伴奏";
     $("vocal").setAttribute("aria-pressed",String(!!s.original));
     $("toggle").innerHTML = s.playing ? ICON.pause : ICON.play;
-    var g = $("gain"); if (document.activeElement !== g) g.value = Math.round(s.gain * 100);
+    $("toggle").setAttribute("aria-label",s.playing ? "暫停" : "播放");
+    ["skip","restart","toggle"].forEach(function(k){$(k).disabled=!now;});
+    $("vocal").setAttribute("aria-label",s.original ? "切換為伴奏" : "切換為原唱");
+    var g = $("gain"); if (!adjusting) g.value = Math.round(s.gain * 100); $("gain-value").textContent=g.value+"%";
     $("qcount").textContent = s.queue.length ? "(" + s.queue.length + ")" : "";
     renderMore(s);
     $("queue").innerHTML = s.queue.length ? s.queue.map(function (it, i) {
       return '<li><span class="num">' + String(i + 1).padStart(2, "0") + '</span>' + art(it.song) + '<div class="info"><div class="t">' + esc(it.song ? it.song.title : "?") +
         '</div><div class="s">' + esc(it.avatar) + " " + esc(it.singer) + (it.guest_id === guestId ? "（我）" : "") + " 點歌" + '</div></div><div class="acts">' +
-        '<button class="ib" data-up="' + it.qid + '"' + (i === 0 ? " disabled" : "") + ' aria-label="往前">↑</button>' +
+        '<button class="ib" data-pin="' + it.qid + '"' + (i === 0 ? " disabled" : "") + ' aria-label="' + (i===0 ? "下一首" : "置頂到下一首") + '">' + (i===0 ? "下一首" : "置頂") + '</button>' +
         '<button class="ib" data-del="' + it.qid + '" aria-label="刪除">✕</button></div></li>';
-    }).join("") : '<li class="empty" style="display:block"><b>還沒有排隊的歌</b>到「點歌」選幾首吧</li>';
+    }).join("") : '<li class="empty" style="display:block"><b>還沒有排隊的歌</b>到曲庫或 B 站選歌吧</li>';
+    if(scrollSaved&&currentPane==="queue"){mainPane.scrollTop=scrollSaved;scrollSaved=0;}
   }
   $("queue").addEventListener("click", function (e) {
     var b = e.target.closest("button"); if (!b) return;
-    if (b.dataset.up) send({ cmd: "move", qid: +b.dataset.up, delta: -1 });
-    if (b.dataset.del) send({ cmd: "remove", qid: +b.dataset.del });
+    if (b.dataset.pin && !b.disabled && send({ cmd: "move", qid: +b.dataset.pin, delta: -1000 })) {
+      document.querySelector("main").scrollTop=0;
+      toast("已移到下一首");
+    }
+    if (b.dataset.del && send({ cmd: "remove", qid: +b.dataset.del })) toast("已送出移除請求");
   });
 
   $("vocal").onclick = function () {
@@ -814,18 +1447,222 @@ li .art { width:58px; height:50px; }
   $("toggle").onclick = function () { send({ cmd: "toggle" }); };
   $("skip").onclick = function () { send({ cmd: "skip" }); };
   $("restart").onclick = function () { send({ cmd: "restart" }); };
-  $("gain").addEventListener("input", function () { send({ cmd: "gain", value: $("gain").value / 100 }); });
+  var adjusting=false, releaseGain;
+  function sendGain(){
+    adjusting=true;clearTimeout(releaseGain);
+    var value=Number($("gain").value);
+    $("gain-value").textContent=value+"%";
+    send({cmd:"gain",value:value/100});
+    releaseGain=setTimeout(function(){adjusting=false;},350);
+  }
+  $("gain").oninput=sendGain;
+  $("quieter").onclick=function(){ $("gain").value=Number($("gain").value)-5;sendGain() };
+  $("louder").onclick=function(){ $("gain").value=Number($("gain").value)+5;sendGain() };
   $("toggle").innerHTML = ICON.play;
 
   function tab(which) {
+    $("bili").classList.toggle("on",which==="songs"&&biliMode);
+    dismiss();if(searchTimer){clearTimeout(searchTimer);searchTimer=0;libraryDirty=true;}
+    pageScroll[currentPane]=mainPane.scrollTop;
+    var nextPane=which==="songs"&&biliMode?"bili":which;
+    var repeat=nextPane===currentPane;currentPane=nextPane;
     ["songs", "queue", "more"].forEach(function (t) {
-      $("tab-" + t).classList.toggle("on", which === t);
+      $("tab-" + t).classList.toggle("on", which === t && !(t==="songs"&&biliMode));
       $("pane-" + t).hidden = which !== t;
     });
+    mainPane.scrollTop=repeat?0:(pageScroll[currentPane]||0);
+    if(currentPane==="songs"&&libraryDirty)loadSongs();
   }
-  $("tab-songs").onclick = function () { tab("songs"); };
-  $("tab-queue").onclick = function () { tab("queue"); };
-  $("tab-more").onclick = function () { tab("more"); };
+  $("tab-songs").onclick = function () {navTab("songs");};
+  $("tab-queue").onclick = function () {navTab("queue");};
+  var previousPane="songs";
+  $("tab-more").onclick = function () {
+    $("edit").close();
+    if(currentPane!=="more")previousPane=currentPane;
+    $("more-back").textContent="‹ 返回"+(previousPane==="queue"?"已點":previousPane==="bili"?"B 站":"曲庫");
+    visit(()=>tab("more"),"",true);
+  };
+  $("more-back").onclick=backOne;
+
+  // Navigation stores browsing state only. Playback, votes and uploads stay live.
+  var historyDepth=0, navLayer="", navReady=false, restoringNav=false;
+  var navScrollTimer=0, loadedSongs=0, lastSearchEdit=false, savedCatalog=null, savedBili=null;
+  var pageKey="kara-mobile-v4", historyEnabled=true, menuField="", waitingPop=false;
+  
+  var scrollSaved=0;
+  function navSnapshot(){
+    return {
+      app:pageKey,depth:historyDepth,layer:navLayer,pane:currentPane,
+      online:biliMode,view:view,artist:artist,q:qInput.value,
+      expanded:$("filter-open").getAttribute("aria-expanded")==="true",
+      filters:filterKeys.map(k=>$("filter-"+k).value),menu:menuField,
+      top:mainPane.scrollTop,chips:$("chips").scrollLeft,count:loadedSongs,
+      ktv:$("bili-ktv").checked, rows:biliMode?onlineRows.slice(0,16):[],
+      picks:picking?picks.slice():[],picking:picking,
+      query:biliMode?$("bili-query").textContent:"",searched:biliMode&&!$("bili-site").hidden,
+      href:biliMode?$("bili-site").getAttribute("href"):"", prior:previousPane,
+      local:lastLocal,depths:Object.assign({},pageScroll),
+      rail:window.karaRailState?.()
+    };
+  }
+  function navPaint(){
+    $("nav-back").hidden=!historyDepth;
+    document.querySelectorAll(".tabs button,#chips button").forEach(b=>{
+      b.setAttribute("aria-pressed",String(b.classList.contains("on")));
+    });
+    document.title=(navLayer==="profile"?"個人資料":currentPane==="queue"?"已點歌曲":currentPane==="more"?"上傳與音源":biliMode?"B 站":artist||({artists:"歌手",recent:"最近唱過",fav:"收藏",new:"新加入"}[view]||"曲庫"))+" · Kara";
+    window.karaRailSync?.({pane:currentPane,artist:artist,view:view});
+  }
+  function navWrite(push,entry){
+    if(!navReady||restoringNav||waitingPop)return;
+    clearTimeout(navScrollTimer);
+    if(push)historyDepth++;
+    const data=entry||navSnapshot();
+    data.depth=historyDepth;
+    try{history[push?"pushState":"replaceState"](data,"");}
+    catch(e){if(push)historyDepth--;historyEnabled=false;}
+    navPaint();
+  }
+  function rememberPage(){
+    const snap=navSnapshot();
+    if(currentPane==="songs")savedCatalog=snap;
+    if(currentPane==="bili")savedBili=snap;
+  }
+  function visit(action,layer,replace){
+    if(restoringNav||!navReady){action();return;}
+    if(waitingPop)return;
+    lastSearchEdit=false;
+    rememberPage();navWrite(false);
+    navLayer=layer||"";
+    action();
+    navWrite(!replace);
+  }
+  function backOne(){
+    dismiss();
+    if(waitingPop)return;
+    if(historyDepth>0&&historyEnabled){
+      waitingPop=true;clearTimeout(navScrollTimer);
+      history.back();setTimeout(()=>{waitingPop=false;},600);
+    }else{
+      if($("edit").open)$("edit").close();
+      navLayer="";view="all";artist="";qInput.value="";setSource(false);navWrite(false);
+    }
+  }
+  $("nav-back").onclick=backOne;
+  function restoreNav(d){
+    if(!d||d.app!==pageKey)return;
+    if(carryFilters){d.filters=carryFilters;carryFilters=null;d.top=0;history.replaceState(d,'');}clearTimeout(searchTimer);clearTimeout(navScrollTimer);searchTimer=0;
+    waitingPop=false;restoringNav=true;lastSearchEdit=false;composing=false;
+    dismiss();++onlineSeq;++requestSeq;
+    if($("edit").open)$("edit").close();
+    if($("kara-choices"))$("kara-choices").dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+    $("menu-shield").hidden=true;
+    historyDepth=d.depth;navLayer=d.layer;menuField=d.menu||"";
+    previousPane=d.prior||"songs";lastLocal=d.local||"";
+    view=d.view;artist=d.artist;qInput.value=d.q;biliMode=d.online;
+    pageScroll=Object.assign({},d.depths);
+    filterKeys.forEach((k,i)=>$("filter-"+k).value=d.filters[i]);
+    $("filter-open").setAttribute("aria-expanded",String(d.expanded));
+    document.dispatchEvent(new Event("kara-sync"));
+    $("bili-ktv").checked=d.ktv;
+    $("online").hidden=!biliMode;
+    $("chips").hidden=$("songs").hidden=biliMode;
+    $("bili-search").hidden=!biliMode;
+    $("group-tools").hidden=true;
+    $("q").placeholder=biliMode?"歌名、歌手、BV 號或連結":"搜歌名或歌手";
+    $("q").setAttribute("aria-label",$("q").placeholder);
+    Array.from($("chips").children).forEach(c=>c.classList.toggle("on",c.dataset.view===view));
+    libraryDirty=false;localButtons();
+    tab(d.pane==="bili"?"songs":d.pane);
+    const scroll=d.top||0;
+    if(biliMode){
+      prepareOnline();
+      if(d.searched){
+        if(d.rows.length){
+          onlineRows=d.rows;
+          $("bili-site").hidden=false;
+          $("bili-site").href=d.href;
+          $("bili-query").textContent=d.query;
+          picking=!!d.picking;
+          picks=d.picks.filter(i=>onlineRows[i]&&!places.has(videoKey(onlineRows[i][0])));
+          paintPicks();
+        }else if(d.pane==="bili")runSearch();
+      }
+    }else if(d.pane==="songs"){
+      loadSongs({scroll:scroll,count:d.count||48});
+    }else libraryDirty=true;
+    $("chips").scrollLeft=d.chips||0;
+    if(d.pane==="more")$("more-back").textContent="‹ 返回"+(previousPane==="queue"?"已點":previousPane==="bili"?"B 站":"曲庫");
+    if(d.pane!=="songs")mainPane.scrollTop=scroll;
+    if(d.pane==="queue"&&!state)scrollSaved=scroll;
+    if(navLayer==="profile")showEdit();
+    restoringNav=false;navPaint();
+    if(currentPane==="songs")window.karaRailRestore?.(d.rail);
+    if(navLayer==="menu"&&menuField)requestAnimationFrame(()=>{
+      if(navLayer==="menu"&&!$("kara-choices"))$(menuField)?.nextElementSibling?.click();
+    });
+  }
+  function navTab(which){
+    const target=which==="songs"?"songs":which;
+    if(target===currentPane){mainPane.scrollTop=0;navWrite(false);return;}
+    const prior=target==="songs"?savedCatalog:target==="bili"?savedBili:null;
+    visit(()=>{
+      if(prior && (target!=="bili" || !qInput.value.trim() || qInput.value===prior.q || currentPane==="queue"||currentPane==="more")){
+        restoreNav({...prior,depth:historyDepth,layer:prior.layer==="profile"?"":prior.layer});
+      }else if(target==="queue")tab("queue");
+      else if(target==="bili")setSource(true);
+      else if(biliMode)setSource(false);
+      else tab("songs");
+    });
+  }
+  function chooseArtist(name){
+    if((artist===name&&name)||(!name&&!artist&&view==="all"&&!qInput.value))return;
+    visit(()=>{
+      clearTimeout(searchTimer);searchTimer=0;
+      if(view==="artists"&&!artist&&!qInput.value)navLayer="artist-list-detail";artistScroll=mainPane.scrollTop;artist=name;view=name?"artists":"all";qInput.value="";
+      $("filter-open").setAttribute("aria-expanded","false");
+      Array.from($("chips").children).forEach(c=>c.classList.toggle("on",c.dataset.view===view));
+      loadSongs();
+    });
+  }
+  window.karaPickArtist=chooseArtist;
+  window.karaNavSave=()=>navWrite(false);
+  window.addEventListener("popstate",e=>{rememberPage();restoreNav(e.state);});
+  mainPane.addEventListener("scroll",()=>{
+    if(!navReady||restoringNav||waitingPop)return;
+    clearTimeout(navScrollTimer);
+    navScrollTimer=setTimeout(()=>navWrite(false),130);
+  },{passive:true});
+  window.addEventListener("pagehide",()=>navWrite(false));
+  function navEdit(){
+    if(!navReady||restoringNav||composing)return;
+    if(!lastSearchEdit&&qInput.value.trim()&&history.state?.q!==qInput.value){
+      navLayer="search";navWrite(true);
+    }else navWrite(false);
+    lastSearchEdit=true;
+  }
+  function bootNav(){
+    if("scrollRestoration" in history)history.scrollRestoration="manual";
+    navReady=true;
+    const old=history.state;
+    if(old?.app===pageKey)restoreNav(old);
+    else{navWrite(false);loadSongs();}
+  }
+
+
+  var carryFilters=null;
+  function closeFilters(){
+    carryFilters=filterKeys.map(k=>$("filter-"+k).value);
+    backOne();
+  }
+  new MutationObserver(()=>{
+    const open=$("kara-choices");
+    $("menu-shield").hidden=!open;
+    if(open&&navLayer!=="menu"){
+      menuField=document.querySelector('.kara-pick[aria-expanded=true]')?.previousElementSibling?.id||"";
+      navLayer="menu";navWrite(true);
+    }else if(!open&&navLayer==="menu"&&!waitingPop)closeFilters();
+  }).observe(document.body,{childList:true});
 
   function frame() {
     var t = tick.playing ? tick.position + (performance.now() - tick.at) / 1000 : tick.position;
@@ -837,7 +1674,111 @@ li .art { width:58px; height:50px; }
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
-  loadSongs();
+  // Inside the phone closure, after api, esc and artistAvatar are available.
+  (function(){
+    const rail=$("artist-rail"), pane=$("pane-songs"), main=pane.closest("main");
+    if(!rail)return;
+    const tablet=matchMedia("(min-width:600px) and (min-height:560px), (min-width:940px) and (min-height:440px), (horizontal-viewport-segments:2) and (min-width:600px)");
+    const stand=matchMedia("(vertical-viewport-segments:2)");
+    let info={pane:"",artist:"",view:"all"}, active=false, offset=0, total=Infinity, busy=false, failed=false, cursor=0, count=0, term="", scheduled=0;
+    const data=[];
+    rail.setAttribute("aria-label","歌手選歌");
+    rail.innerHTML='<div class="rail-head"><strong>歌手</strong><span id="rail-stat"></span></div>'+
+      '<input id="rail-query" type="search" aria-label="搜尋歌手" enterkeyhint="search" autocomplete="off" placeholder="搜尋歌手">'+
+      '<button type="button" data-rail="" class="rail-all">全部歌曲</button>'+
+      '<div id="rail-scroll"><div id="rail-items"></div><button type="button" id="rail-more"></button></div>';
+    const query=$("rail-query"), box=$("rail-items"), scroll=$("rail-scroll"), more=$("rail-more");
+    const key=s=>s.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g,"");
+    function mark(){
+      rail.querySelectorAll("[data-rail]").forEach(b=>{
+        const val=b.dataset.rail;
+        b.setAttribute("aria-pressed",String(val?val===info.artist:(!info.artist&&info.view==="all")));
+      });
+    }
+    function paint(reset){
+      if(reset){cursor=count=0;box.replaceChildren();scroll.scrollTop=0;}
+      const first=count;
+      let html="";
+      while(cursor<data.length && count<first+40){
+        const a=data[cursor++];
+        if(term&&!key(a.name).includes(term))continue;
+        count++;
+        html+='<button type="button" class="rail-person" data-rail="'+esc(a.name)+'">'+artistAvatar(a)+'<span class="rail-name">'+esc(a.name)+'<small>'+Number(a.count)+' 首</small></span></button>';
+      }
+      if(html)box.insertAdjacentHTML("beforeend",html);
+      mark();
+      update();
+    }
+    function update(){
+      const cached=cursor<data.length, done=offset>=total&&!cached;
+      $("rail-stat").textContent=term?(count+" 位"):(Number.isFinite(total)?(offset>=total?data.length:total)+" 位":"");
+      more.hidden=done&&count>0;
+      more.disabled=!cached&&(busy||done);
+      more.textContent=cached?"更多歌手":failed?"重新載入":done?"找不到歌手":busy?"搜尋中…":"更多歌手";
+      if(active&&!busy&&!failed&&!done&&!cached&&(offset===0||(term&&count<40)))void fetchNext();
+    }
+    async function fetchNext(){
+      if(busy||offset>=total)return;
+      busy=true;failed=false;update();
+      try{
+        const page=await api("/api/artists?offset="+offset+"&limit=100");
+        total=page.items.length?page.total:offset;
+        offset+=page.items.length;
+        data.push(...page.items.filter(a=>a.name&&a.name!=="Kara 示範"));
+      }catch{failed=true;}
+      busy=false;
+      if(active){paint(false);recover();}
+    }
+    more.onclick=()=>{if(cursor<data.length)paint(false);else void fetchNext();};
+    rail.addEventListener("click",e=>{
+      const b=e.target.closest("[data-rail]");
+      if(!b)return;
+      query.blur();
+      window.karaPickArtist(b.dataset.rail);
+    });
+    function filter(){
+      clearTimeout(scheduled);
+      const next=key(query.value);
+      if(next!==term){pending=null;term=next;paint(true);}
+    }
+    query.oninput=e=>{if(!e.isComposing){clearTimeout(scheduled);scheduled=setTimeout(filter,140);}};
+    query.oncompositionend=filter;
+    query.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();filter();query.blur();}};
+    function size(){
+      if(main.clientHeight>0)pane.style.setProperty("--rail-height",main.clientHeight+"px");
+    }
+    function sync(next){
+      if(next)info=next;
+      const show=info.pane==="songs"&&tablet.matches&&!stand.matches;
+      pane.classList.toggle("with-rail",show);
+      rail.hidden=!show;
+      const was=active;
+      active=show;
+      if(!active)return;
+      size();
+      if(!was&&!count)paint(false);else{mark();update();}if(!was)recover();
+    }
+    if(window.ResizeObserver)new ResizeObserver(size).observe(main);
+    [tablet,stand].forEach(m=>m.addEventListener("change",()=>sync()));
+    window.addEventListener("resize",size);
+    
+    let pending=null;
+    function recover(){
+      if(!pending||!active)return;
+      while(count<pending.count&&cursor<data.length)paint(false);
+      if(count<pending.count&&offset<total&&!failed){void fetchNext();return;}
+      scroll.scrollTop=pending.top;
+      pending=null;
+    }
+    window.karaRailState=()=>pending||{q:query.value,top:scroll.scrollTop,count};
+    window.karaRailRestore=s=>{
+      if(!s)return;
+      query.value=s.q;filter();pending=s;recover();
+    };
+    window.karaRailSync=sync;
+  })();
+
+  bootNav();
   connect();
 })();
 /*KARA_OPTIONS*/

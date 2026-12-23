@@ -345,6 +345,7 @@ impl Core {
         };
         let dir = std::env::var_os("KARA_MUSIC_DIR")
             .map(PathBuf::from)
+            .or_else(|| std::env::current_exe().ok()?.ancestors().last().map(|root| root.join("KTV待選")).filter(|p| p.is_dir()))
             .or(user.music_dir)
             .or_else(|| home_dir().map(|h| h.join("Music").join("Kara")));
         let _ = c.set_music_dir(dir);
@@ -382,7 +383,10 @@ impl Core {
     }
 
     pub fn prepare_library(dir: Option<PathBuf>) -> Prepared {
+        #[cfg(test)]
         let mut lib = library::demo_songs();
+        #[cfg(not(test))]
+        let mut lib = Vec::new();
         let mut result = Ok(0);
         if let Some(d) = &dir {
             if d.is_dir() {
@@ -963,7 +967,7 @@ impl Core {
         self.pending = None;
         self.playing_stamp = None;
         self.dual = false;
-        self.original = false;
+        // Keep the room vocal preference across songs, including single-track items.
         self.video_temp = None;
         self.loading = false;
         self.load_error.clear();
@@ -1035,7 +1039,7 @@ impl Core {
                 self.video_temp = p.video;
                 self.dual = !p.alternate.is_empty();
                 let err = if self.dual {
-                    let second = !self.reverse_order();
+                    let second = self.original == self.reverse_order();
                     self.engine.pin_mut().load_dual(p.data, p.alternate, second)
                 } else {
                     self.engine.pin_mut().load_pcm(&p.data, p.channels, p.rate)

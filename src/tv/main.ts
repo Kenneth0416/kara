@@ -1,3 +1,4 @@
+import { upgradeInvite } from "../shared/mobileInvite";
 import { online } from "./bili";
 import { playKtv } from "./progressive";
 // TV window: the song's video muted (or a moving background), big lyrics, and short OSD.
@@ -31,7 +32,7 @@ interface Playback {
   qid: number | null; sampled_at: number;
   status: { position: number; duration: number; playing: boolean; open: boolean; api: string };
 }
-interface PhoneInfo { ok: boolean; local_base: string; key: string; qr_svg: string }
+interface PhoneInfo { url:string; ok: boolean; local_base: string; key: string; qr_svg: string }
 
 const $ = (id: string) => document.getElementById(id)!;
 const view = new LyricsView($("lyrics"));
@@ -261,6 +262,7 @@ function frame() {
     // Use the same server-rendered LAN code as the console. local_base is loopback.
     $("phone-qr").innerHTML = p.qr_svg;
     $("phone-invite").hidden = false;
+    void upgradeInvite(p,()=>{ $("phone-qr").innerHTML=p.qr_svg; });
   }
   state = await invoke<State>("get_state");
   look();

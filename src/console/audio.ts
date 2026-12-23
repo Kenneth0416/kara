@@ -22,6 +22,12 @@ export async function startAudio(
       // A missing or busy device must not prevent playback on the system output.
     }
   }
+  if (apis.includes("wasapi")) {
+    try {
+      const ur = (await list("wasapi")).find(d => /UR22C/i.test(d.name) && /DAW/i.test(d.name) && d.outputs >= 2);
+      if (ur) { await open("wasapi",ur,false); return; }
+    } catch { /* Continue with system playback if the UR22C is busy. */ }
+  }
   const outputs = (devices ?? await list(fallback)).filter(d => d.outputs >= 2);
   const device = outputs.find(d => d.default_out) ?? outputs[0];
   if (!device) throw new Error("找不到立體聲輸出，請連接喇叭或耳機後重新整理");

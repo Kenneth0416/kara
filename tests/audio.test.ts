@@ -27,3 +27,11 @@ test("restore explicit device, fall back to output only on driver failure", asyn
   assert.deepEqual(await launch("Yamaha"), [["asio", 2, false]]);
   assert.deepEqual(await launch("Yamaha", true), [["asio", 2, false], ["wasapi", 3, true]]);
 });
+test("saved Yamaha ASIO wins over UR22C DAW on startup", async () => {
+  const name = "Yamaha Steinberg USB ASIO";
+  const calls: string[] = [];
+  await startAudio(["asio","wasapi"], "wasapi", "asio", name,
+    async api => [{...devices[1], name: api === "asio" ? name : "DAW (2- Steinberg UR22C)"}],
+    async api => { calls.push(api); });
+  assert.deepEqual(calls, ["asio"]);
+});

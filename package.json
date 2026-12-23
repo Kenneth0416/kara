@@ -10,7 +10,8 @@
     "test": "node --test --experimental-strip-types tests/*.test.ts"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2"
+    "@tauri-apps/api": "^2",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",
